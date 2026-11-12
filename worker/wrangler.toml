@@ -1,0 +1,10 @@
+name = "sq-classroom-policy"
+main = "src/index.js"
+compatibility_date = "2026-10-01"
+
+# Create the namespace with `npx wrangler kv namespace create POLICY_KV` and paste its id here.
+[[kv_namespaces]]
+binding = "POLICY_KV"
+id = "REPLACE_WITH_KV_NAMESPACE_ID"
+
+# Set the admin token with `npx wrangler secret put ADMIN_TOKEN` (never commit it).

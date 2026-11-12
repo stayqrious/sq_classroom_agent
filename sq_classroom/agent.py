@@ -1,0 +1,71 @@
+"""Main loop: refresh the policy, apply it during class hours, remove it afterwards."""
+
+import logging
+import time
+from collections.abc import Callable
+
+from . import config, processes, schedule
+from .chrome_policy import ChromePolicyBackend
+from .policy import Clock, PolicyStore
+
+log = logging.getLogger(__name__)
+
+
+class Agent:
+    def __init__(
+        self,
+        store: PolicyStore,
+        chrome: ChromePolicyBackend,
+        clock: Clock,
+        enforce_processes: Callable[[dict], list[str]] = processes.enforce,
+        monotonic: Callable[[], float] = time.monotonic,
+    ):
+        self.store = store
+        self.chrome = chrome
+        self.clock = clock
+        self.enforce_processes = enforce_processes
+        self.monotonic = monotonic
+        self.policy: dict | None = None
+        self.source = ""
+        self._last_refresh = float("-inf")
+        self._was_active: bool | None = None
+
+    def refresh_if_due(self) -> None:
+        if self.monotonic() - self._last_refresh < config.REFRESH_SECONDS:
+            return
+        policy, source = self.store.load()
+        if self.policy is None or policy["version"] != self.policy["version"] or source != self.source:
+            log.info("using %s policy v%s", source, policy["version"])
+        self.policy, self.source = policy, source
+        self._last_refresh = self.monotonic()
+
+    def tick(self) -> float:
+        """Run one cycle and return how long to sleep before the next."""
+        self.refresh_if_due()
+        now = self.clock.now()
+        active = schedule.is_active(self.policy["schedule"], now)
+        if active != self._was_active:
+            log.info("class hours %s", "started" if active else "not active")
+            self._was_active = active
+
+        if active:
+            if self.chrome.apply(self.policy["chrome"]):
+                log.info("Chrome policy applied")
+            closed = self.enforce_processes(self.policy["processes"])
+            if closed:
+                log.info("closed: %s", ", ".join(closed))
+            return config.ACTIVE_TICK_SECONDS
+
+        if self.chrome.clear():
+            log.info("Chrome policy removed")
+        until = schedule.seconds_until_change(self.policy["schedule"], now)
+        return max(1.0, min(config.IDLE_TICK_MAX_SECONDS, until if until is not None else config.IDLE_TICK_MAX_SECONDS))
+
+    def run_forever(self, sleep: Callable[[float], None] = time.sleep) -> None:
+        while True:
+            try:
+                delay = self.tick()
+            except Exception:  # keep the service alive; the next tick retries
+                log.exception("tick failed")
+                delay = config.ACTIVE_TICK_SECONDS
+            sleep(delay)

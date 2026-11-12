@@ -1,0 +1,139 @@
+# StayQrious classroom agent
+
+A small Python service for student laptops. On weekdays from **09:30 to 14:30 (IST)** it:
+
+- **locks Chrome down** by writing Chrome's **local machine policy**: block every site
+  except an allowlist, turn off incognito, guest mode, extra profiles, developer tools,
+  extensions and downloads, and optionally allow only edu Google accounts to sign in;
+- **closes disallowed apps** (other browsers, games, chat apps) owned by the student;
+- **removes everything again** when class hours end.
+
+The allow and block lists, and the schedule, come from a **Cloudflare Worker**. If the
+Worker can't be reached, the agent uses the last list it verified, and if it has none, a
+**default list built into the executable**.
+
+It is a stand-alone project. It is not part of the Django app, its CI or its Docker image.
+
+```
+tools/sign_policy.py ──(signed envelope)──► Cloudflare Worker (KV) ──GET /v1/policy──► agent on each laptop
+                                                                                      │
+             verified remote policy ─► last good cached policy ─► built-in default ◄──┘
+                                                                                      │
+             during class hours: Chrome local policy + close disallowed apps; afterwards: remove
+```
+
+## Why local Chrome policy
+
+Chrome ranks **machine (platform) policy** above Google Admin console (cloud) policy, so
+the values the agent writes win for every Chrome profile on the laptop, including a
+signed-in edu profile. Nothing in the Admin console has to change. The agent re-applies the
+policy every 2 seconds during class, so an edit made on the device is undone almost at once.
+
+| OS | Where the agent writes |
+|---|---|
+| Windows | `HKLM\SOFTWARE\Policies\Google\Chrome` (registry) |
+| macOS | `/Library/Managed Preferences/com.google.Chrome.plist` |
+| Linux | `/etc/opt/chrome/policies/managed/sq_classroom.json` (and `/etc/chromium/...`) |
+
+On Windows and macOS other policies share the store, so the agent records the names it
+wrote and removes only those. On Linux it owns its own file. To confirm what applies on a
+device, open `chrome://policy`.
+
+## Policy format
+
+[`tools/example_policy.json`](tools/example_policy.json):
+
+| Key | Meaning |
+|---|---|
+| `version` | Integer. The agent refuses a remote policy older than the one it has cached (blocks replays). |
+| `expires_at` | ISO 8601 with timezone, or `null`. An expired policy is not used. |
+| `schedule` | `timezone`; `windows` (`days` 1 = Monday … 7 = Sunday, `start` and `end` as `HH:MM`, end not included); `skip_dates` (holidays, `YYYY-MM-DD`). |
+| `chrome` | Chrome policy name → value, written as local policy during class. Any [Chrome policy](https://chromeenterprise.google/policies/) works. |
+| `processes` | `mode` (`blocklist` or `allowlist`), `allow`, `block`: process names, case-insensitive (`discord.exe` on Windows, `Discord` on macOS). `block` always wins. In `allowlist` mode, OS essentials and Chrome are never closed. |
+
+Useful `chrome` entries:
+
+- `URLBlocklist: ["*"]` with `URLAllowlist: [...]`: only the listed sites open. A bare host
+  (`stayqrious.com`) covers its subdomains. List every host the class needs as a page or
+  frame: video calls (`8x8.vc`, `daily.co`), Google sign-in (`accounts.google.com`),
+  embedded videos.
+- `BrowserSignin: 2` with `RestrictSigninToPattern: ".*@yourschool\\.edu"`: only edu Google
+  accounts can sign in to Chrome. Force sign-in works on Windows and macOS only.
+- `RestoreOnStartupURLs`, `HomepageLocation`, `NewTabPageLocation`: open StayQrious instead
+  of a blocked page. Chrome ignores these on Windows PCs that aren't domain-joined.
+
+## Publishing a policy
+
+```sh
+pip install -e '.[dev]'
+python tools/sign_policy.py keygen --out policy-signing.key   # once; prints the public key
+python tools/sign_policy.py sign tools/example_policy.json --key policy-signing.key > envelope.json
+curl -X PUT --data-binary @envelope.json -H "Authorization: Bearer $ADMIN_TOKEN" https://<worker>/v1/policy
+```
+
+- **Keep the private key safe and never commit it.** The Worker never sees it. Each agent
+  checks the signature with the public key compiled into it, so a forged policy, a spoofed
+  Worker address (for example through the `hosts` file) or an edited cache is rejected.
+- **Bump `version` every time you publish.**
+
+### Worker
+
+```sh
+cd worker
+npx wrangler kv namespace create POLICY_KV   # put the id in wrangler.toml
+npx wrangler secret put ADMIN_TOKEN
+npx wrangler deploy
+```
+
+## Building
+
+Set the Worker URL, the public key and, if wanted, the edu sign-in pattern in
+[`sq_classroom/config.py`](sq_classroom/config.py). Then build on each OS:
+
+```sh
+pip install -e '.[dev]'
+python -m nuitka --onefile --output-filename=sq-classroom sq-classroom.py        # macOS / Linux
+python -m nuitka --onefile --output-filename=sq-classroom.exe sq-classroom.py    # Windows
+```
+
+- **Linux:** Nuitka also needs `patchelf`.
+- **Sign the binaries** (Windows Authenticode, Apple Developer ID plus notarization).
+  Otherwise antivirus tools will flag a program that runs as SYSTEM and closes other apps.
+
+## Installing
+
+Installing needs admin rights once, because the agent runs as SYSTEM or root (it has to,
+to write machine policy).
+
+| OS | Install | Uninstall |
+|---|---|---|
+| Windows | `install/windows/install.ps1` (SYSTEM scheduled task at boot, restarts on failure) | `install/windows/uninstall.ps1` |
+| macOS | `sudo install/macos/install.sh` (LaunchDaemon, `KeepAlive`) | `sudo install/macos/install.sh uninstall` |
+| Linux | `sudo install/linux/install.sh` (systemd, `Restart=always`) | `sudo install/linux/install.sh uninstall` |
+
+The uninstallers run `sq-classroom cleanup`, which removes the Chrome policy the agent wrote.
+
+Other commands: `sq-classroom status` prints the policy in use and whether class hours are
+active. The log is `agent.log` in the data directory (`%ProgramData%\StayQrious\Classroom`,
+`/Library/Application Support/StayQrious/Classroom`, `/var/lib/sq-classroom`).
+
+## Testing
+
+```sh
+pip install -e '.[dev]' && pytest
+```
+
+## Known limits
+
+- **A student who is an admin on the laptop** can stop or uninstall the agent. It can't
+  prevent that; a heartbeat to the coach dashboard is the natural next step for spotting it.
+- **Chrome's restrictions on unmanaged Windows PCs:** a few policies are ignored on Windows
+  PCs that aren't domain-joined (the start-page ones above, for example). Check
+  `chrome://policy` on a real student laptop, which shows any ignored policy with a reason.
+- **macOS:** the Managed Preferences writer is unit-tested but not yet tried on a Mac.
+  Verify it with `chrome://policy`.
+- **Automation tools stop working during class:** `DeveloperToolsAvailability: 2` also turns
+  off Chrome's remote-debugging interface, so tools like Playwright can't drive Chrome then.
+- **The schedule uses the server's clock:** class hours are worked out from the time in the
+  Worker's response, so changing the laptop's clock doesn't help. With no connection at all,
+  the laptop's own clock is used.

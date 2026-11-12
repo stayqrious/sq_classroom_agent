@@ -1,0 +1,14 @@
+# Never commit the policy signing key.
+*.key
+envelope.json
+# Build output
+build/
+*.build/
+*.dist/
+*.onefile-build/
+sq-classroom.bin
+sq-classroom.exe
+__pycache__/
+.pytest_cache/
+worker/node_modules/
+worker/.wrangler/
