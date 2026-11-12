@@ -12,7 +12,8 @@ The allow and block lists, and the schedule, come from a **Cloudflare Worker**. 
 Worker can't be reached, the agent uses the last list it verified, and if it has none, a
 **default list built into the executable**.
 
-It is a stand-alone project. It is not part of the Django app, its CI or its Docker image.
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the tests and builds unsigned
+executables for Windows, macOS and Linux, which you can download from each workflow run.
 
 ```
 tools/sign_policy.py ──(signed envelope)──► Cloudflare Worker (KV) ──GET /v1/policy──► agent on each laptop

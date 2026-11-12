@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -e '.[dev]'
+      - run: pytest -q
+
+  build:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            exe: sq-classroom
+          - os: macos-latest
+            exe: sq-classroom
+          - os: windows-latest
+            exe: sq-classroom.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -e '.[dev]' patchelf
+        if: runner.os == 'Linux'
+      - run: pip install -e '.[dev]'
+        if: runner.os != 'Linux'
+      - name: Build single-file executable
+        run: python -m nuitka --onefile --assume-yes-for-downloads --output-filename=${{ matrix.exe }} sq-classroom.py
+      - name: Smoke test
+        run: ./${{ matrix.exe }} --version
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sq-classroom-${{ runner.os }}
+          path: ${{ matrix.exe }}
