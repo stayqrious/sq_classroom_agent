@@ -203,6 +203,14 @@ def _copy_self() -> Path:
     return target
 
 
+def _remove_install_dir() -> None:
+    shutil.rmtree(install_dir(), ignore_errors=True)
+    try:
+        install_dir().parent.rmdir()  # e.g. "StayQrious", only if nothing else is in it
+    except OSError:
+        pass
+
+
 # --- Windows -----------------------------------------------------------------------------------
 
 
@@ -261,14 +269,36 @@ def _windows_uninstall() -> None:
         pass
     shutil.rmtree(config.data_dir(), ignore_errors=True)
     if is_installed_copy():
-        # A running .exe cannot delete itself; remove the folder a few seconds after we exit.
-        subprocess.Popen(
-            ["cmd", "/c", f'ping -n 4 127.0.0.1 >nul & rmdir /s /q "{install_dir()}"'],
-            creationflags=0x00000008 | 0x08000000,  # DETACHED_PROCESS | CREATE_NO_WINDOW
-            close_fds=True,
-        )
+        _windows_delete_folder_after_exit(install_dir())
     else:
-        shutil.rmtree(install_dir(), ignore_errors=True)
+        _remove_install_dir()
+
+
+def _windows_delete_folder_after_exit(folder: Path) -> None:
+    """A running .exe cannot delete itself, so remove its folder a few seconds after we exit.
+
+    The helper is started through WMI so it runs outside the onefile launcher's job object
+    (which kills every process it started when it exits). Deletion at the next reboot is
+    registered as well, in case the helper cannot run.
+    """
+    import ctypes  # noqa: PLC0415
+
+    command = (f'cmd /c ping -n 5 127.0.0.1 >nul & rmdir /s /q "{folder}" & rmdir "{folder.parent}"'
+               .replace("'", "''"))
+    script = (
+        f"$a = @{{CommandLine='{command}'; CurrentDirectory=$env:SystemRoot}}; "
+        "try { $a.ProcessStartupInformation = New-CimInstance -ClassName Win32_ProcessStartup "
+        "-Namespace root/cimv2 -ClientOnly -Property @{ShowWindow=[UInt16]0} } catch {}; "
+        "Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments $a | Out-Null"
+    )
+    subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
+        capture_output=True,
+        creationflags=0x08000000,  # CREATE_NO_WINDOW
+    )
+    delay_until_reboot = 0x4  # MOVEFILE_DELAY_UNTIL_REBOOT
+    for path in [*sorted(folder.rglob("*"), reverse=True), folder]:  # files first, then folders
+        ctypes.windll.kernel32.MoveFileExW(str(path), None, delay_until_reboot)
 
 
 # --- macOS and Linux ---------------------------------------------------------------------------
@@ -290,7 +320,7 @@ def _mac_uninstall() -> None:
     backend_for_platform(config.data_dir()).clear()
     MAC_PLIST.unlink(missing_ok=True)
     shutil.rmtree(config.data_dir(), ignore_errors=True)
-    shutil.rmtree(install_dir(), ignore_errors=True)
+    _remove_install_dir()
 
 
 def _linux_install() -> None:
@@ -310,7 +340,7 @@ def _linux_uninstall() -> None:
     LINUX_UNIT.unlink(missing_ok=True)
     _run(["systemctl", "daemon-reload"], check=False)
     shutil.rmtree(config.data_dir(), ignore_errors=True)
-    shutil.rmtree(install_dir(), ignore_errors=True)
+    _remove_install_dir()
 
 
 # --- Entry points ------------------------------------------------------------------------------

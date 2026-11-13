@@ -71,7 +71,10 @@ jobs:
           & "$dir\sq-classroom.exe" uninstall
           if ($LASTEXITCODE -ne 0) { throw "uninstall failed" }
           Start-Sleep 15
-          if (Test-Path $dir) { throw "install folder left behind" }
+          if (Test-Path "$env:ProgramFiles\StayQrious") {
+            Get-ChildItem -Recurse -Force "$env:ProgramFiles\StayQrious" | Select-Object FullName
+            throw "install folder left behind"
+          }
           if (Test-Path $apps) { throw "Settings > Apps entry left behind" }
           schtasks /Query /TN $task 2>$null
           if ($LASTEXITCODE -eq 0) { throw "scheduled task left behind" }
@@ -101,6 +104,6 @@ jobs:
           for i in $(seq 60); do sudo test -f "$log" && break; sleep 1; done
           sudo cat "$log"
           sudo /Library/StayQrious/Classroom/sq-classroom uninstall
-          test ! -e /Library/StayQrious/Classroom
+          test ! -e /Library/StayQrious
           test ! -e /Library/LaunchDaemons/com.stayqrious.classroom.plist
           echo "macOS install/uninstall OK"
