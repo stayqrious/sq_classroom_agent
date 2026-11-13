@@ -1,0 +1,77 @@
+import plistlib
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import pytest
+
+from sq_classroom import installer
+from sq_classroom.__main__ import main
+
+TASK_NS = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
+
+
+def test_windows_task_runs_as_system_at_boot_and_restarts():
+    xml = installer.windows_task_xml(Path(r"C:\Program Files\StayQrious & Co\sq-classroom.exe"))
+    root = ET.fromstring(xml.replace('encoding="UTF-16"', ""))  # ElementTree wants str without encoding
+    assert root.find("t:Principals/t:Principal/t:UserId", TASK_NS).text == "S-1-5-18"  # SYSTEM
+    assert root.find("t:Triggers/t:BootTrigger", TASK_NS) is not None
+    assert root.find("t:Settings/t:ExecutionTimeLimit", TASK_NS).text == "PT0S"
+    assert root.find("t:Settings/t:RestartOnFailure/t:Count", TASK_NS).text == "999"
+    exec_ = root.find("t:Actions/t:Exec", TASK_NS)
+    assert exec_.find("t:Command", TASK_NS).text == r"C:\Program Files\StayQrious & Co\sq-classroom.exe"
+    assert exec_.find("t:Arguments", TASK_NS).text == "run"
+
+
+def test_mac_plist_keeps_the_agent_alive():
+    plist = plistlib.loads(installer.mac_plist(Path("/Library/StayQrious/Classroom/sq-classroom")).encode())
+    assert plist["ProgramArguments"] == ["/Library/StayQrious/Classroom/sq-classroom", "run"]
+    assert plist["RunAtLoad"] is True and plist["KeepAlive"] is True
+
+
+def test_linux_unit_restarts_always():
+    unit = installer.linux_unit(Path("/opt/sq-classroom/sq-classroom"))
+    assert "ExecStart=/opt/sq-classroom/sq-classroom run" in unit
+    assert "Restart=always" in unit and "User=root" in unit
+
+
+def test_install_refuses_outside_the_built_executable(monkeypatch):
+    monkeypatch.setattr(installer, "IS_COMPILED", False)
+    with pytest.raises(installer.InstallError, match="built executable"):
+        installer.install()
+
+
+def test_install_and_uninstall_need_admin(monkeypatch):
+    monkeypatch.setattr(installer, "IS_COMPILED", True)
+    monkeypatch.setattr(installer, "is_admin", lambda: False)
+    for action in (installer.install, installer.uninstall):
+        with pytest.raises(installer.InstallError, match="administrator"):
+            action()
+
+
+def test_cli_reports_install_errors(monkeypatch, capsys):
+    monkeypatch.setattr(installer.sys, "platform", "linux")
+    monkeypatch.setattr(installer, "IS_COMPILED", False)
+    assert main(["install"]) == 1
+    assert "built executable" in capsys.readouterr().err
+
+
+def test_started_from_shell_looks_past_the_onefile_launcher(monkeypatch):
+    class P:
+        def __init__(self, name, parents=()):
+            self._name, self._parents = name, list(parents)
+
+        def name(self):
+            return self._name
+
+        def parents(self):
+            return self._parents
+
+    def using(chain):
+        monkeypatch.setattr(installer.psutil, "Process", lambda: P("sq-classroom.exe", [P(n) for n in chain]))
+
+    using(["sq-classroom.exe", "explorer.exe"])  # double-click, onefile launcher in between
+    assert installer.started_from_shell() is False
+    using(["sq-classroom.exe", "powershell.exe"])  # typed in PowerShell
+    assert installer.started_from_shell() is True
+    using(["cmd.exe"])
+    assert installer.started_from_shell() is True

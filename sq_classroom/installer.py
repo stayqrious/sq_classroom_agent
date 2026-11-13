@@ -1,0 +1,409 @@
+"""Self-installer: the built executable installs and uninstalls itself.
+
+Windows  Double-click sq-classroom.exe, or run ``sq-classroom.exe install``. It asks for
+         administrator rights (UAC), copies itself to Program Files, registers a SYSTEM
+         scheduled task that starts at boot and restarts on failure, starts it, and adds an
+         entry to Settings > Apps so it can be uninstalled like any other program.
+macOS    ``sudo ./sq-classroom install``: copies itself to /Library and registers a LaunchDaemon.
+Linux    ``sudo ./sq-classroom install``: copies itself to /opt and registers a systemd service.
+
+Running ``install`` again over an existing install upgrades it in place. ``uninstall`` stops
+the agent, removes the Chrome policy it wrote, and deletes its files.
+"""
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+import psutil
+
+from . import __version__, config
+from .chrome_policy import backend_for_platform
+
+IS_COMPILED = "__compiled__" in globals()  # set by Nuitka in compiled modules
+
+DISPLAY_NAME = "StayQrious Classroom"
+TASK_NAME = "StayQrious Classroom Agent"
+UNINSTALL_KEY = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\StayQriousClassroom"
+MAC_LABEL = "com.stayqrious.classroom"
+MAC_PLIST = Path(f"/Library/LaunchDaemons/{MAC_LABEL}.plist")
+LINUX_UNIT = Path("/etc/systemd/system/sq-classroom.service")
+
+
+class InstallError(RuntimeError):
+    pass
+
+
+# --- Locations ---------------------------------------------------------------------------------
+
+
+def install_dir() -> Path:
+    if sys.platform == "win32":
+        return Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "StayQrious" / "Classroom"
+    if sys.platform == "darwin":
+        return Path("/Library/StayQrious/Classroom")
+    return Path("/opt/sq-classroom")
+
+
+def installed_exe() -> Path:
+    return install_dir() / ("sq-classroom.exe" if sys.platform == "win32" else "sq-classroom")
+
+
+def current_exe() -> Path:
+    """Path of the executable the user launched (for Nuitka onefile, the onefile binary itself)."""
+    compiled = globals().get("__compiled__")
+    original = getattr(compiled, "original_argv0", None)
+    return Path(original or sys.argv[0]).resolve()
+
+
+def _same_path(a: Path, b: Path) -> bool:
+    if sys.platform == "win32":
+        return os.path.normcase(str(a)) == os.path.normcase(str(b))
+    return a == b
+
+
+def is_installed_copy() -> bool:
+    return _same_path(current_exe(), installed_exe())
+
+
+# --- Service definitions -----------------------------------------------------------------------
+
+
+def windows_task_xml(exe: Path) -> str:
+    """Task Scheduler definition: SYSTEM, at boot, never times out, restarts every minute on failure."""
+    return f"""<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>StayQrious classroom agent: class-hours lockdown for Chrome and apps.</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <BootTrigger><Enabled>true</Enabled></BootTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>S-1-5-18</UserId>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>7</Priority>
+    <RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>{escape(str(exe))}</Command>
+      <Arguments>run</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+"""
+
+
+def mac_plist(exe: Path) -> str:
+    log = config.data_dir() / "stderr.log"
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>{MAC_LABEL}</string>
+  <key>ProgramArguments</key>
+  <array><string>{escape(str(exe))}</string><string>run</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>StandardErrorPath</key><string>{escape(str(log))}</string>
+</dict>
+</plist>
+"""
+
+
+def linux_unit(exe: Path) -> str:
+    return f"""[Unit]
+Description=StayQrious classroom agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart={exe} run
+Restart=always
+RestartSec=5
+User=root
+StateDirectory=sq-classroom
+
+[Install]
+WantedBy=multi-user.target
+"""
+
+
+# --- Helpers -----------------------------------------------------------------------------------
+
+
+def _run(args, check=True):
+    result = subprocess.run(args, capture_output=True, text=True)
+    if check and result.returncode != 0:
+        raise InstallError(f"{' '.join(map(str, args))} failed: {(result.stderr or result.stdout).strip()}")
+    return result
+
+
+def is_admin() -> bool:
+    if sys.platform == "win32":
+        import ctypes  # noqa: PLC0415
+
+        try:
+            return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        except OSError:
+            return False
+    return os.geteuid() == 0
+
+
+def _stop_running_copies() -> None:
+    """Kill running copies of the installed executable (and their children), except this process."""
+    target = installed_exe()
+    # Never this process or its own parents: with a onefile build our parent is the launcher,
+    # and when uninstalling from the installed copy that launcher *is* the installed exe.
+    spared = {os.getpid()} | {parent.pid for parent in psutil.Process().parents()}
+    for proc in psutil.process_iter(["pid", "exe"]):
+        try:
+            if proc.info["pid"] in spared or not proc.info["exe"] or not _same_path(Path(proc.info["exe"]), target):
+                continue
+            for child in proc.children(recursive=True):
+                if child.pid not in spared:
+                    child.kill()
+            proc.kill()
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    time.sleep(1)  # let Windows release the file
+
+
+def _copy_self() -> Path:
+    source, target = current_exe(), installed_exe()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if not _same_path(source, target):
+        tmp = target.with_name(target.name + ".new")
+        shutil.copy2(source, tmp)
+        os.replace(tmp, target)
+    os.chmod(target, 0o755)
+    return target
+
+
+# --- Windows -----------------------------------------------------------------------------------
+
+
+def _windows_install() -> None:
+    _run(["schtasks", "/End", "/TN", TASK_NAME], check=False)
+    _stop_running_copies()
+    exe = _copy_self()
+    try:  # drop the "downloaded from the internet" mark so SmartScreen leaves the copy alone
+        os.remove(f"{exe}:Zone.Identifier")
+    except OSError:
+        pass
+    # Only Administrators and SYSTEM may change the install folder; Users may read and run it.
+    _run(["icacls", str(exe.parent), "/inheritance:r", "/grant:r",
+          "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-545:(OI)(CI)RX"])
+
+    with tempfile.NamedTemporaryFile("w", suffix=".xml", delete=False, encoding="utf-16") as handle:
+        handle.write(windows_task_xml(exe))
+    try:
+        _run(["schtasks", "/Create", "/TN", TASK_NAME, "/XML", handle.name, "/F"])
+    finally:
+        os.unlink(handle.name)
+    _run(["schtasks", "/Run", "/TN", TASK_NAME])
+    _windows_register_uninstall_entry(exe)
+
+
+def _windows_register_uninstall_entry(exe: Path) -> None:
+    import winreg  # noqa: PLC0415
+
+    values = {
+        "DisplayName": DISPLAY_NAME,
+        "DisplayVersion": __version__,
+        "Publisher": "StayQrious",
+        "DisplayIcon": str(exe),
+        "InstallLocation": str(exe.parent),
+        "UninstallString": f'"{exe}" uninstall --gui',
+        "QuietUninstallString": f'"{exe}" uninstall',
+    }
+    with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, UNINSTALL_KEY, 0,
+                            winreg.KEY_WRITE | winreg.KEY_WOW64_64KEY) as key:
+        for name, value in values.items():
+            winreg.SetValueEx(key, name, 0, winreg.REG_SZ, value)
+        winreg.SetValueEx(key, "NoModify", 0, winreg.REG_DWORD, 1)
+        winreg.SetValueEx(key, "NoRepair", 0, winreg.REG_DWORD, 1)
+
+
+def _windows_uninstall() -> None:
+    import winreg  # noqa: PLC0415
+
+    _run(["schtasks", "/End", "/TN", TASK_NAME], check=False)
+    _run(["schtasks", "/Delete", "/TN", TASK_NAME, "/F"], check=False)
+    _stop_running_copies()
+    backend_for_platform(config.data_dir()).clear()
+    try:
+        winreg.DeleteKeyEx(winreg.HKEY_LOCAL_MACHINE, UNINSTALL_KEY, winreg.KEY_WOW64_64KEY, 0)
+    except FileNotFoundError:
+        pass
+    shutil.rmtree(config.data_dir(), ignore_errors=True)
+    if is_installed_copy():
+        # A running .exe cannot delete itself; remove the folder a few seconds after we exit.
+        subprocess.Popen(
+            ["cmd", "/c", f'ping -n 4 127.0.0.1 >nul & rmdir /s /q "{install_dir()}"'],
+            creationflags=0x00000008 | 0x08000000,  # DETACHED_PROCESS | CREATE_NO_WINDOW
+            close_fds=True,
+        )
+    else:
+        shutil.rmtree(install_dir(), ignore_errors=True)
+
+
+# --- macOS and Linux ---------------------------------------------------------------------------
+
+
+def _mac_install() -> None:
+    _run(["launchctl", "bootout", f"system/{MAC_LABEL}"], check=False)
+    _stop_running_copies()
+    exe = _copy_self()
+    config.data_dir().mkdir(parents=True, exist_ok=True)
+    MAC_PLIST.write_text(mac_plist(exe))
+    os.chmod(MAC_PLIST, 0o644)
+    _run(["launchctl", "bootstrap", "system", str(MAC_PLIST)])
+
+
+def _mac_uninstall() -> None:
+    _run(["launchctl", "bootout", f"system/{MAC_LABEL}"], check=False)
+    _stop_running_copies()
+    backend_for_platform(config.data_dir()).clear()
+    MAC_PLIST.unlink(missing_ok=True)
+    shutil.rmtree(config.data_dir(), ignore_errors=True)
+    shutil.rmtree(install_dir(), ignore_errors=True)
+
+
+def _linux_install() -> None:
+    _run(["systemctl", "stop", "sq-classroom.service"], check=False)
+    _stop_running_copies()
+    exe = _copy_self()
+    LINUX_UNIT.write_text(linux_unit(exe))
+    os.chmod(LINUX_UNIT, 0o644)
+    _run(["systemctl", "daemon-reload"])
+    _run(["systemctl", "enable", "--now", "sq-classroom.service"])
+
+
+def _linux_uninstall() -> None:
+    _run(["systemctl", "disable", "--now", "sq-classroom.service"], check=False)
+    _stop_running_copies()
+    backend_for_platform(config.data_dir()).clear()
+    LINUX_UNIT.unlink(missing_ok=True)
+    _run(["systemctl", "daemon-reload"], check=False)
+    shutil.rmtree(config.data_dir(), ignore_errors=True)
+    shutil.rmtree(install_dir(), ignore_errors=True)
+
+
+# --- Entry points ------------------------------------------------------------------------------
+
+
+def install() -> str:
+    if not IS_COMPILED:
+        raise InstallError("install works from the built executable; see the README to build it")
+    if not is_admin():
+        raise InstallError("administrator rights are needed (on macOS and Linux, run with sudo)")
+    {"win32": _windows_install, "darwin": _mac_install}.get(sys.platform, _linux_install)()
+    return f"{DISPLAY_NAME} {__version__} is installed and running from {install_dir()}."
+
+
+def uninstall() -> str:
+    if not is_admin():
+        raise InstallError("administrator rights are needed (on macOS and Linux, run with sudo)")
+    {"win32": _windows_uninstall, "darwin": _mac_uninstall}.get(sys.platform, _linux_uninstall)()
+    return f"{DISPLAY_NAME} has been removed, along with its Chrome policy."
+
+
+# --- Windows double-click experience -----------------------------------------------------------
+
+
+_SHELLS = {"cmd.exe", "powershell.exe", "pwsh.exe", "bash.exe", "sh.exe", "windowsterminal.exe", "wsl.exe"}
+
+
+def started_from_shell() -> bool:
+    """True when a terminal launched us (so the console window is the user's, not ours)."""
+    try:
+        proc = psutil.Process()
+        own_name = proc.name().lower()
+        for parent in proc.parents()[:4]:
+            name = parent.name().lower()
+            if name == own_name:  # Nuitka's onefile bootstrap is our parent; look past it
+                continue
+            return name in _SHELLS
+    except psutil.Error:
+        pass
+    return False
+
+
+def hide_console() -> None:
+    """Hide the console window Windows opens for a double-clicked console program."""
+    if sys.platform != "win32" or started_from_shell():
+        return
+    import ctypes  # noqa: PLC0415
+
+    window = ctypes.windll.kernel32.GetConsoleWindow()
+    if window:
+        ctypes.windll.user32.ShowWindow(window, 0)  # SW_HIDE
+
+
+def message_box(text: str, flags: int = 0x40) -> int:
+    import ctypes  # noqa: PLC0415
+
+    return ctypes.windll.user32.MessageBoxW(None, text, DISPLAY_NAME, flags | 0x10000)  # MB_SETFOREGROUND
+
+
+def confirm(text: str) -> bool:
+    return message_box(text, 0x04 | 0x20) == 6  # MB_YESNO | MB_ICONQUESTION; 6 = IDYES
+
+
+def relaunch_elevated(arguments: str) -> bool:
+    """Start this executable again with a UAC prompt. Returns False if the user declined."""
+    import ctypes  # noqa: PLC0415
+
+    return ctypes.windll.shell32.ShellExecuteW(None, "runas", str(current_exe()), arguments, None, 1) > 32
+
+
+def windows_setup() -> int:
+    """What a double-click does: offer to install (or say it is installed), with message boxes."""
+    hide_console()
+    if is_installed_copy():
+        message_box(f"{DISPLAY_NAME} is installed and runs automatically.\n\n"
+                    "To remove it, open Settings > Apps > Installed apps.")
+        return 0
+    if not confirm(f"Install {DISPLAY_NAME} on this PC?\n\nDuring class hours (weekdays 9:30-14:30) "
+                   "Chrome will open only school websites, and games and other browsers will be closed."):
+        return 1
+    if not is_admin():
+        if not relaunch_elevated("install --gui"):
+            message_box("Installation needs administrator permission.", 0x10)
+            return 1
+        return 0
+    return gui_result(install)
+
+
+def gui_result(action) -> int:
+    try:
+        message = action()
+    except Exception as exc:  # show any failure to the parent instead of a vanished window
+        message_box(f"Something went wrong:\n\n{exc}", 0x10)
+        return 1
+    message_box(message)
+    return 0

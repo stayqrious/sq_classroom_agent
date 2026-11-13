@@ -47,3 +47,60 @@ jobs:
         with:
           name: sq-classroom-${{ runner.os }}
           path: ${{ matrix.exe }}
+
+      - name: Install and uninstall (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $task = "StayQrious Classroom Agent"
+          $dir = "$env:ProgramFiles\StayQrious\Classroom"
+          $apps = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\StayQriousClassroom"
+          $log = "$env:ProgramData\StayQrious\Classroom\agent.log"
+
+          ./sq-classroom.exe install
+          if ($LASTEXITCODE -ne 0) { throw "install failed" }
+          & "$dir\sq-classroom.exe" --version
+          schtasks /Query /TN $task /V /FO LIST | Select-String "Status:|Run As User:|Task To Run:"
+          Get-ItemProperty $apps | Format-List DisplayName, DisplayVersion, UninstallString
+          for ($i = 0; $i -lt 60 -and -not (Test-Path $log); $i++) { Start-Sleep 1 }
+          if (-not (Test-Path $log)) { throw "the agent did not start" }
+          Get-Content $log
+
+          # Uninstall from the installed copy, as Settings > Apps does (the exe deletes itself).
+          & "$dir\sq-classroom.exe" uninstall
+          if ($LASTEXITCODE -ne 0) { throw "uninstall failed" }
+          Start-Sleep 15
+          if (Test-Path $dir) { throw "install folder left behind" }
+          if (Test-Path $apps) { throw "Settings > Apps entry left behind" }
+          schtasks /Query /TN $task 2>$null
+          if ($LASTEXITCODE -eq 0) { throw "scheduled task left behind" }
+          $global:LASTEXITCODE = 0
+          Write-Host "Windows install/uninstall OK"
+
+      - name: Install and uninstall (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -eux
+          sudo ./sq-classroom install
+          systemctl is-active sq-classroom.service
+          for i in $(seq 60); do sudo test -f /var/lib/sq-classroom/agent.log && break; sleep 1; done
+          sudo cat /var/lib/sq-classroom/agent.log
+          sudo /opt/sq-classroom/sq-classroom uninstall
+          test ! -e /opt/sq-classroom
+          test ! -e /etc/systemd/system/sq-classroom.service
+          echo "Linux install/uninstall OK"
+
+      - name: Install and uninstall (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -eux
+          sudo ./sq-classroom install
+          sudo launchctl print system/com.stayqrious.classroom | grep -E "state =|program ="
+          log="/Library/Application Support/StayQrious/Classroom/agent.log"
+          for i in $(seq 60); do sudo test -f "$log" && break; sleep 1; done
+          sudo cat "$log"
+          sudo /Library/StayQrious/Classroom/sq-classroom uninstall
+          test ! -e /Library/StayQrious/Classroom
+          test ! -e /Library/LaunchDaemons/com.stayqrious.classroom.plist
+          echo "macOS install/uninstall OK"

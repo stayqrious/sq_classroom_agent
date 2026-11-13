@@ -1,8 +1,13 @@
-"""Command line: ``sq-classroom [run|status|cleanup]``.
+"""Command line: ``sq-classroom [install|uninstall|status|run|cleanup]``.
 
-run      the service loop (what the installer registers to start at boot)
-status   print the policy in use and whether class hours are active
-cleanup  remove the Chrome policy this agent wrote (the uninstaller runs this)
+install    install this executable as a service that starts at boot (needs admin / sudo)
+uninstall  stop and remove it, along with the Chrome policy it wrote
+status     print the policy in use and whether class hours are active
+run        the service loop (what the installed service runs)
+cleanup    remove the Chrome policy this agent wrote, without uninstalling
+
+On Windows, starting the executable with no arguments (a double-click) opens the
+setup dialog instead.
 """
 
 import argparse
@@ -11,23 +16,26 @@ import logging
 import logging.handlers
 import sys
 
-from . import __version__, config, schedule
+from . import __version__, config, installer, schedule
 from .agent import Agent
 from .chrome_policy import backend_for_platform
 from .policy import Clock, PolicyStore, http_fetcher
 
+COMMANDS = ["run", "status", "cleanup", "install", "uninstall"]
 
-def _setup_logging(verbose: bool) -> None:
+
+def _setup_logging(verbose: bool, to_file: bool) -> None:
     handlers: list[logging.Handler] = [logging.StreamHandler(sys.stderr)]
-    try:
-        config.data_dir().mkdir(parents=True, exist_ok=True)
-        handlers.append(
-            logging.handlers.RotatingFileHandler(
-                config.data_dir() / "agent.log", maxBytes=1_000_000, backupCount=3, encoding="utf-8"
+    if to_file:
+        try:
+            config.data_dir().mkdir(parents=True, exist_ok=True)
+            handlers.append(
+                logging.handlers.RotatingFileHandler(
+                    config.data_dir() / "agent.log", maxBytes=1_000_000, backupCount=3, encoding="utf-8"
+                )
             )
-        )
-    except OSError:
-        pass  # not running as admin (e.g. `status`): log to stderr only
+        except OSError:
+            pass
     logging.basicConfig(
         level=logging.DEBUG if verbose else logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
@@ -44,13 +52,51 @@ def _store(clock: Clock) -> PolicyStore:
     )
 
 
+def _install_or_uninstall(args) -> int:
+    action = installer.install if args.command == "install" else installer.uninstall
+    windows = sys.platform == "win32"
+
+    if args.gui:
+        installer.hide_console()
+        if args.command == "uninstall" and not args.yes and not installer.confirm(
+            f"Remove {installer.DISPLAY_NAME} from this PC?"
+        ):
+            return 1
+
+    if windows and not installer.is_admin():
+        # Ask for administrator rights (UAC) and let the elevated copy do the work and report back.
+        if installer.relaunch_elevated(f"{args.command} --gui --yes"):
+            return 0
+        message = "This needs administrator permission."
+        installer.message_box(message, 0x10) if args.gui else print(f"error: {message}", file=sys.stderr)
+        return 1
+
+    if args.gui:
+        return installer.gui_result(action)
+    try:
+        print(action())
+    except installer.InstallError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if not argv and sys.platform == "win32" and installer.IS_COMPILED:
+        return installer.windows_setup()
+
     parser = argparse.ArgumentParser(prog="sq-classroom", description="StayQrious classroom agent")
-    parser.add_argument("command", nargs="?", default="run", choices=["run", "status", "cleanup"])
+    parser.add_argument("command", nargs="?", default="run", choices=COMMANDS)
     parser.add_argument("-v", "--verbose", action="store_true")
+    parser.add_argument("--gui", action="store_true", help="report with dialog boxes (Windows)")
+    parser.add_argument("--yes", action="store_true", help="do not ask for confirmation")
     parser.add_argument("--version", action="version", version=__version__)
     args = parser.parse_args(argv)
-    _setup_logging(args.verbose)
+    _setup_logging(args.verbose, to_file=args.command == "run")
+
+    if args.command in ("install", "uninstall"):
+        return _install_or_uninstall(args)
 
     clock = Clock()
     chrome = backend_for_platform(config.data_dir())
@@ -71,6 +117,7 @@ def main(argv=None) -> int:
             "class_hours_active": schedule.is_active(policy["schedule"], now),
             "seconds_until_change": until,
             "schedule": policy["schedule"],
+            "installed": installer.installed_exe().exists(),
         }, indent=2))
         return 0
 

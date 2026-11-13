@@ -103,20 +103,37 @@ python -m nuitka --onefile --output-filename=sq-classroom.exe sq-classroom.py   
 
 ## Installing
 
-Installing needs admin rights once, because the agent runs as SYSTEM or root (it has to,
-to write machine policy).
+The executable installs itself; there is nothing else to download. Installing needs admin
+rights once, because the agent runs as SYSTEM or root (it has to, to write machine policy).
 
-| OS | Install | Uninstall |
-|---|---|---|
-| Windows | `install/windows/install.ps1` (SYSTEM scheduled task at boot, restarts on failure) | `install/windows/uninstall.ps1` |
-| macOS | `sudo install/macos/install.sh` (LaunchDaemon, `KeepAlive`) | `sudo install/macos/install.sh uninstall` |
-| Linux | `sudo install/linux/install.sh` (systemd, `Restart=always`) | `sudo install/linux/install.sh uninstall` |
+**Windows:** double-click `sq-classroom.exe`. It asks "Install StayQrious Classroom on this
+PC?", then shows the Windows admin prompt (UAC), and confirms when it's done. It:
+- copies itself to `C:\Program Files\StayQrious\Classroom\`, which only administrators can change;
+- registers a SYSTEM scheduled task, "StayQrious Classroom Agent", that starts at boot and
+  restarts after a minute if it stops, and starts it;
+- adds **StayQrious Classroom** to Settings → Apps → Installed apps, where it is uninstalled
+  like any other program.
 
-The uninstallers run `sq-classroom cleanup`, which removes the Chrome policy the agent wrote.
+From a terminal the same is `sq-classroom.exe install` and `sq-classroom.exe uninstall`. In a
+PowerShell that isn't running as administrator, these ask for admin rights and report the
+result in a dialog box.
 
-Other commands: `sq-classroom status` prints the policy in use and whether class hours are
-active. The log is `agent.log` in the data directory (`%ProgramData%\StayQrious\Classroom`,
+**macOS / Linux:** `sudo ./sq-classroom install` and `sudo sq-classroom uninstall`. These set
+up a LaunchDaemon in `/Library` (macOS) or a systemd service in `/opt` (Linux), started at
+boot and restarted if it stops.
+
+Running `install` again over an existing install upgrades it in place. `uninstall` stops the
+agent, removes the Chrome policy it wrote and deletes its files.
+
+Other commands:
+- `sq-classroom status` prints the policy in use and whether class hours are active.
+- `sq-classroom cleanup` removes the Chrome policy without uninstalling.
+
+The log is `agent.log` in the data directory (`%ProgramData%\StayQrious\Classroom`,
 `/Library/Application Support/StayQrious/Classroom`, `/var/lib/sq-classroom`).
+
+CI installs and uninstalls the built executable on Windows, macOS and Linux runners on every
+push, and checks that the service starts.
 
 ## Testing
 
