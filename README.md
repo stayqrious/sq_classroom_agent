@@ -101,8 +101,12 @@ In the Cloudflare dashboard: **Workers & Pages → Create → Pages → Connect 
 If the project name has to be different, change `POLICY_URL` in
 [`sq_classroom/config.py`](sq_classroom/config.py) to match. A custom domain such as
 `classroom.stayqrious.com` can be added later under the project's **Custom domains**; change
-`POLICY_URL` to it then. [`site/_headers`](site/_headers) sets a 60-second cache, so changes
-show up quickly.
+`POLICY_URL` to it then.
+
+Nothing caches the file: [`site/_headers`](site/_headers) sends `Cache-Control: no-store`,
+and the agent asks for a fresh copy (`Cache-Control: no-cache`) with a changing `?t=` query
+parameter, so even a proxy on a home or school network can't hand it an old copy. Cloudflare
+clears its own edge copy on every deploy.
 
 ### Why plain JSON is enough, and the optional signature
 

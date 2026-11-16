@@ -145,9 +145,21 @@ class Clock:
 Fetcher = Callable[[], tuple[bytes, str | None]]
 
 
+NO_CACHE_HEADERS = {
+    "User-Agent": "sq-classroom-agent",
+    "Cache-Control": "no-cache",  # ask every cache on the way to fetch a fresh copy
+    "Pragma": "no-cache",  # the same, for old HTTP/1.0 proxies
+}
+
+
+def cache_busted(url: str, now: float) -> str:
+    """Add a changing query parameter, so even a proxy that ignores the headers misses its cache."""
+    return f"{url}{'&' if '?' in url else '?'}t={int(now)}"
+
+
 def http_fetcher(url: str, timeout: float) -> Fetcher:
     def fetch() -> tuple[bytes, str | None]:
-        request = urllib.request.Request(url, headers={"User-Agent": "sq-classroom-agent"})
+        request = urllib.request.Request(cache_busted(url, time.time()), headers=NO_CACHE_HEADERS)
         with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 (fixed https URL)
             return response.read(), response.headers.get("Date")
 

@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from nacl.signing import SigningKey
 
+from sq_classroom import policy
 from sq_classroom.default_policy import DEFAULT_POLICY
 from sq_classroom.policy import Clock, PolicyError, PolicyStore, parse_policy, validate, verify_envelope
 
@@ -147,3 +148,9 @@ def test_verify_envelope_rejects_garbage(public_key_hex):
     for envelope in ({}, {"payload": "!!", "sig": "!!"}, None, []):
         with pytest.raises(PolicyError):
             verify_envelope(envelope, public_key_hex)
+
+
+def test_policy_url_is_cache_busted():
+    assert policy.cache_busted("https://x.dev/policy.json", 1700000000.7) == "https://x.dev/policy.json?t=1700000000"
+    assert policy.cache_busted("https://x.dev/p.json?a=1", 5) == "https://x.dev/p.json?a=1&t=5"
+    assert policy.NO_CACHE_HEADERS["Cache-Control"] == "no-cache"
