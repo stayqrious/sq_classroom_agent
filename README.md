@@ -12,8 +12,19 @@ The allow and block lists, and the schedule, come from a **Cloudflare Worker**. 
 Worker can't be reached, the agent uses the last list it verified, and if it has none, a
 **default list built into the executable**.
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the tests and builds unsigned
-executables for Windows, macOS and Linux, which you can download from each workflow run.
+## Download and install
+
+Each release has one file per platform: no zip, nothing else to download.
+
+| Platform | File | Install |
+|---|---|---|
+| Windows | `StayQrious-Classroom-Setup.exe` | Double-click it, confirm, approve the admin prompt. |
+| macOS (Apple Silicon) | `StayQrious-Classroom-macOS` | `chmod +x StayQrious-Classroom-macOS && sudo ./StayQrious-Classroom-macOS install` |
+| Linux | `StayQrious-Classroom-Linux` | `chmod +x StayQrious-Classroom-Linux && sudo ./StayQrious-Classroom-Linux install` |
+
+Get them from the repository's **Releases** page. Builds of any branch are also on each CI
+run's page under **Artifacts**. On Windows, uninstall from Settings → Apps → Installed apps.
+The builds are not code-signed yet, so SmartScreen and Gatekeeper warn before running them.
 
 ```
 tools/sign_policy.py ──(signed envelope)──► Cloudflare Worker (KV) ──GET /v1/policy──► agent on each laptop
@@ -86,6 +97,20 @@ npx wrangler secret put ADMIN_TOKEN
 npx wrangler deploy
 ```
 
+## Releasing
+
+Bump `__version__` in [`sq_classroom/__init__.py`](sq_classroom/__init__.py), merge to `main`, then
+tag it:
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the tests, builds the three
+files, installs and uninstalls each one on a real Windows, macOS and Linux runner, and
+publishes a GitHub Release with the files and install instructions. It refuses to publish if
+the tag doesn't match `__version__`.
+
 ## Building
 
 Set the Worker URL, the public key and, if wanted, the edu sign-in pattern in
@@ -94,7 +119,7 @@ Set the Worker URL, the public key and, if wanted, the edu sign-in pattern in
 ```sh
 pip install -e '.[dev]'
 python -m nuitka --onefile --output-filename=sq-classroom sq-classroom.py        # macOS / Linux
-python -m nuitka --onefile --output-filename=sq-classroom.exe sq-classroom.py    # Windows
+python -m nuitka --onefile --output-filename=StayQrious-Classroom-Setup.exe sq-classroom.py    # Windows
 ```
 
 - **Linux:** Nuitka also needs `patchelf`.
