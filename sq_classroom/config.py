@@ -9,11 +9,11 @@ import os
 import sys
 from pathlib import Path
 
-# Cloudflare Worker endpoint that serves the signed policy envelope.
-POLICY_URL = os.environ.get("SQ_CLASSROOM_POLICY_URL", "https://classroom-policy.example.workers.dev/v1/policy")
+# The policy file: site/policy.json in this repository, published by Cloudflare Pages.
+POLICY_URL = os.environ.get("SQ_CLASSROOM_POLICY_URL", "https://stayqrious-classroom.pages.dev/policy.json")
 
-# Ed25519 public key (hex) matching the private key used by tools/sign_policy.py.
-# With no key, no remote or cached policy can be verified and the built-in default is used.
+# Optional: Ed25519 public key (hex) from tools/sign_policy.py. When set, only signed
+# policies are accepted; when empty (the default), the plain JSON file is accepted.
 PUBLIC_KEY_HEX = os.environ.get("SQ_CLASSROOM_PUBLIC_KEY", "")
 
 # Regex for the only Google accounts allowed to sign in to Chrome during class,

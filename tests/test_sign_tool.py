@@ -15,5 +15,5 @@ def test_keygen_then_sign_produces_a_verifiable_envelope(tmp_path, capsys):
     public_key = capsys.readouterr().out.split("public key: ")[1].strip()
     assert oct(key_path.stat().st_mode)[-3:] == "600"
 
-    envelope = sign_policy.sign(ROOT / "tools" / "example_policy.json", key_path)
+    envelope = sign_policy.sign(ROOT / "site" / "policy.json", key_path)
     assert verify_envelope(envelope, public_key)["version"] == 1

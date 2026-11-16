@@ -1,7 +1,7 @@
 """Policy used when no signed policy can be fetched or read from the cache.
 
 It is compiled into the executable, so it cannot be edited on the device. Keep it
-in step with tools/example_policy.json, which is what the Worker normally serves.
+in step with site/policy.json, the published policy the agent normally downloads.
 """
 
 from . import config

@@ -6,9 +6,9 @@ import pytest
 from nacl.signing import SigningKey
 
 from sq_classroom.default_policy import DEFAULT_POLICY
-from sq_classroom.policy import Clock, PolicyError, PolicyStore, validate, verify_envelope
+from sq_classroom.policy import Clock, PolicyError, PolicyStore, parse_policy, validate, verify_envelope
 
-EXAMPLE = Path(__file__).resolve().parent.parent / "tools" / "example_policy.json"
+PUBLISHED = Path(__file__).resolve().parent.parent / "site" / "policy.json"
 NOW = dt.datetime(2026, 11, 12, 4, 0, tzinfo=dt.timezone.utc)
 
 
@@ -29,9 +29,9 @@ def store(tmp_path, fetcher, public_key_hex, clock=None):
     return PolicyStore(fetcher, public_key_hex, tmp_path / "policy.envelope.json", clock or FixedClock())
 
 
-def test_default_and_example_policies_are_valid():
+def test_default_and_published_policies_are_valid():
     validate(DEFAULT_POLICY)
-    validate(json.loads(EXAMPLE.read_text()))
+    validate(json.loads(PUBLISHED.read_text()))
 
 
 def test_remote_policy_is_used_and_cached(tmp_path, make_policy, sign, public_key_hex):
@@ -90,7 +90,29 @@ def test_cache_expires_too(tmp_path, make_policy, sign, public_key_hex):
     assert source == "default"
 
 
-def test_without_public_key_only_the_default_is_used(tmp_path, make_policy, sign):
+def test_plain_policy_file_is_used_and_cached(tmp_path, make_policy):
+    plain = make_policy(version=3)
+    policy, source = store(tmp_path, fetcher_returning(plain), "").load()
+    assert (source, policy["version"]) == ("remote", 3)
+    policy, source = store(tmp_path, failing_fetcher, "").load()  # offline: the cached copy
+    assert (source, policy["version"]) == ("cache", 3)
+
+
+def test_invalid_plain_policy_falls_back(tmp_path, make_policy):
+    broken = make_policy()
+    broken["schedule"]["windows"][0]["start"] = "nine thirty"
+    _, source = store(tmp_path, fetcher_returning(broken), "").load()
+    assert source == "default"
+
+
+def test_signed_builds_reject_plain_policies(tmp_path, make_policy, public_key_hex):
+    _, source = store(tmp_path, fetcher_returning(make_policy()), public_key_hex).load()
+    assert source == "default"
+    with __import__("pytest").raises(PolicyError, match="only accepts signed"):
+        parse_policy(make_policy(), public_key_hex)
+
+
+def test_signed_policy_without_a_configured_key_is_rejected(tmp_path, make_policy, sign):
     _, source = store(tmp_path, fetcher_returning(sign(make_policy())), "").load()
     assert source == "default"
 

@@ -1,12 +1,14 @@
-"""Create the signing key and sign policies for the Cloudflare Worker.
+"""Optional hardening: sign the published policy.
+
+By default the agent accepts the plain site/policy.json over HTTPS. To require signed
+policies instead:
 
     python tools/sign_policy.py keygen --out policy-signing.key
-        Writes the private key (keep it secret, never commit it) and prints the
-        public key to bake into the agent (SQ_CLASSROOM_PUBLIC_KEY / config.PUBLIC_KEY_HEX).
+        Writes the private key (keep it secret, never commit it) and prints the public key.
+        Build the agent with that public key (SQ_CLASSROOM_PUBLIC_KEY / config.PUBLIC_KEY_HEX).
 
-    python tools/sign_policy.py sign tools/example_policy.json --key policy-signing.key > envelope.json
-        Validates the policy and prints the signed envelope to upload to the Worker:
-        curl -X PUT --data-binary @envelope.json -H "Authorization: Bearer $ADMIN_TOKEN" https://<worker>/v1/policy
+    python tools/sign_policy.py sign policy.json --key policy-signing.key > site/policy.json
+        Validates the policy and writes the signed envelope that Cloudflare Pages serves.
 """
 
 import argparse

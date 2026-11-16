@@ -8,9 +8,11 @@ A small Python service for student laptops. On weekdays from **09:30 to 14:30 (I
 - **closes disallowed apps** (other browsers, games, chat apps) owned by the student;
 - **removes everything again** when class hours end.
 
-The allow and block lists, and the schedule, come from a **Cloudflare Worker**. If the
-Worker can't be reached, the agent uses the last list it verified, and if it has none, a
-**default list built into the executable**.
+The allow and block lists, and the schedule, are one static file,
+[`site/policy.json`](site/policy.json), published by **Cloudflare Pages** at
+`https://stayqrious-classroom.pages.dev/policy.json`. The agent downloads it every 10 minutes.
+If it can't, it uses the last copy it downloaded, and if it has none, a **default list built
+into the executable**.
 
 ## Download and install
 
@@ -27,11 +29,11 @@ run's page under **Artifacts**. On Windows, uninstall from Settings → Apps →
 The builds are not code-signed yet, so SmartScreen and Gatekeeper warn before running them.
 
 ```
-tools/sign_policy.py ──(signed envelope)──► Cloudflare Worker (KV) ──GET /v1/policy──► agent on each laptop
-                                                                                      │
-             verified remote policy ─► last good cached policy ─► built-in default ◄──┘
-                                                                                      │
-             during class hours: Chrome local policy + close disallowed apps; afterwards: remove
+edit site/policy.json ─► merge to main ─► Cloudflare Pages ─► /policy.json ─► agent on each laptop (every 10 min)
+                                                                                  │
+                     downloaded policy ─► last downloaded copy ─► built-in default ◄┘
+                                                                                  │
+         during class hours: Chrome local policy + close disallowed apps; afterwards: remove
 ```
 
 ## Why local Chrome policy
@@ -53,11 +55,12 @@ device, open `chrome://policy`.
 
 ## Policy format
 
-[`tools/example_policy.json`](tools/example_policy.json):
+[`site/policy.json`](site/policy.json) (the built-in default in
+[`sq_classroom/default_policy.py`](sq_classroom/default_policy.py) has the same shape):
 
 | Key | Meaning |
 |---|---|
-| `version` | Integer. The agent refuses a remote policy older than the one it has cached (blocks replays). |
+| `version` | Integer. Bump it on every change. The agent refuses a downloaded policy older than the one it has cached. |
 | `expires_at` | ISO 8601 with timezone, or `null`. An expired policy is not used. |
 | `schedule` | `timezone`; `windows` (`days` 1 = Monday … 7 = Sunday, `start` and `end` as `HH:MM`, end not included); `skip_dates` (holidays, `YYYY-MM-DD`). |
 | `chrome` | Chrome policy name → value, written as local policy during class. Any [Chrome policy](https://chromeenterprise.google/policies/) works. |
@@ -74,28 +77,44 @@ Useful `chrome` entries:
 - `RestoreOnStartupURLs`, `HomepageLocation`, `NewTabPageLocation`: open StayQrious instead
   of a blocked page. Chrome ignores these on Windows PCs that aren't domain-joined.
 
-## Publishing a policy
+## Changing the allowlist
 
-```sh
-pip install -e '.[dev]'
-python tools/sign_policy.py keygen --out policy-signing.key   # once; prints the public key
-python tools/sign_policy.py sign tools/example_policy.json --key policy-signing.key > envelope.json
-curl -X PUT --data-binary @envelope.json -H "Authorization: Bearer $ADMIN_TOKEN" https://<worker>/v1/policy
-```
+1. Edit [`site/policy.json`](site/policy.json), for example on GitHub with the pencil icon,
+   and add one to `version`.
+2. Merge the change into `main`. CI checks the file is a valid policy on every push.
+3. Cloudflare Pages publishes it within a minute or two, and laptops pick it up within
+   10 minutes. No rebuild or reinstall is needed.
 
-- **Keep the private key safe and never commit it.** The Worker never sees it. Each agent
-  checks the signature with the public key compiled into it, so a forged policy, a spoofed
-  Worker address (for example through the `hosts` file) or an edited cache is rejected.
-- **Bump `version` every time you publish.**
+### One-time Cloudflare Pages setup
 
-### Worker
+In the Cloudflare dashboard: **Workers & Pages → Create → Pages → Connect to Git**, then:
 
-```sh
-cd worker
-npx wrangler kv namespace create POLICY_KV   # put the id in wrangler.toml
-npx wrangler secret put ADMIN_TOKEN
-npx wrangler deploy
-```
+| Setting | Value |
+|---|---|
+| Repository | `stayqrious/sq_classroom_agent` |
+| Project name | `stayqrious-classroom` (this gives `stayqrious-classroom.pages.dev`) |
+| Production branch | `main` |
+| Framework preset | None |
+| Build command | *(leave empty)* |
+| Build output directory | `site` |
+
+If the project name has to be different, change `POLICY_URL` in
+[`sq_classroom/config.py`](sq_classroom/config.py) to match. A custom domain such as
+`classroom.stayqrious.com` can be added later under the project's **Custom domains**; change
+`POLICY_URL` to it then. [`site/_headers`](site/_headers) sets a 60-second cache, so changes
+show up quickly.
+
+### Why plain JSON is enough, and the optional signature
+
+The file is downloaded over HTTPS with certificate checks, and the agent's cached copy is
+in a folder only administrators can change. Faking either needs admin rights on the laptop,
+and with those the agent could be uninstalled anyway. So by default the agent accepts the
+plain file.
+
+For extra assurance, build the agent with a public key from
+`python tools/sign_policy.py keygen` (`config.PUBLIC_KEY_HEX`). It then accepts only signed
+policies: sign with `python tools/sign_policy.py sign policy.json --key <key> > site/policy.json`.
+Keep the private key out of the repository.
 
 ## Releasing
 
@@ -113,7 +132,7 @@ the tag doesn't match `__version__`.
 
 ## Building
 
-Set the Worker URL, the public key and, if wanted, the edu sign-in pattern in
+Check `POLICY_URL` and, if wanted, the public key and the edu sign-in pattern in
 [`sq_classroom/config.py`](sq_classroom/config.py). Then build on each OS:
 
 ```sh
@@ -178,5 +197,5 @@ pip install -e '.[dev]' && pytest
 - **Automation tools stop working during class:** `DeveloperToolsAvailability: 2` also turns
   off Chrome's remote-debugging interface, so tools like Playwright can't drive Chrome then.
 - **The schedule uses the server's clock:** class hours are worked out from the time in the
-  Worker's response, so changing the laptop's clock doesn't help. With no connection at all,
+  policy download's response, so changing the laptop's clock doesn't help. With no connection at all,
   the laptop's own clock is used.

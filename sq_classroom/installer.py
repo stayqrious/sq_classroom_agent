@@ -222,9 +222,14 @@ def _windows_install() -> None:
         os.remove(f"{exe}:Zone.Identifier")
     except OSError:
         pass
-    # Only Administrators and SYSTEM may change the install folder; Users may read and run it.
-    _run(["icacls", str(exe.parent), "/inheritance:r", "/grant:r",
-          "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-545:(OI)(CI)RX"])
+    # Only Administrators and SYSTEM may change the install and data folders; Users may read.
+    # (ProgramData otherwise lets standard users create files, e.g. a cached policy they own.)
+    data = config.data_dir()
+    shutil.rmtree(data, ignore_errors=True)  # start clean so no user-owned file survives
+    data.mkdir(parents=True, exist_ok=True)
+    for folder in (exe.parent, data):
+        _run(["icacls", str(folder), "/inheritance:r", "/grant:r",
+              "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-545:(OI)(CI)RX"])
 
     with tempfile.NamedTemporaryFile("w", suffix=".xml", delete=False, encoding="utf-16") as handle:
         handle.write(windows_task_xml(exe))

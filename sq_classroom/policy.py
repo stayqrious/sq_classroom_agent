@@ -1,14 +1,19 @@
-"""Fetching, verifying and caching the class policy.
+"""Fetching, validating and caching the class policy.
 
-The Worker serves an envelope ``{"payload": <base64 JSON>, "sig": <base64 Ed25519 signature>}``.
-The payload is signed offline with tools/sign_policy.py, so neither the Worker nor
-the device holds the private key. The cache stores the envelope as received and is
-verified again on every read, so editing the cached file on the device only makes
-the agent fall back to the built-in default.
+The policy is a static JSON file (site/policy.json, served by Cloudflare Pages) fetched
+over HTTPS with certificate checks. Only an administrator on the device could fake the
+server or edit the cached copy, and an administrator can uninstall the agent anyway, so
+by default plain JSON is accepted.
+
+Optional hardening: build with a public key (config.PUBLIC_KEY_HEX) and the agent then
+accepts only an Ed25519-signed envelope ``{"payload": <base64 JSON>, "sig": <base64>}``
+made with tools/sign_policy.py, and rejects plain JSON.
+
+The cache stores the document as fetched and checks it again on every read.
 
 Order of preference: fresh remote policy, then the last good cached policy, then
-the built-in default. A remote policy older than the cached one (a replayed
-envelope) is rejected, and so is any policy past its ``expires_at``.
+the built-in default. A remote policy older than the cached one (an old copy
+served again) is rejected, and so is any policy past its ``expires_at``.
 """
 
 import base64
@@ -104,6 +109,14 @@ def verify_envelope(envelope, public_key_hex: str) -> dict:
     return validate(policy)
 
 
+def parse_policy(document, public_key_hex: str) -> dict:
+    """Return the validated policy from a fetched or cached document (plain or signed)."""
+    if isinstance(document, dict) and "payload" in document and "sig" in document:
+        return verify_envelope(document, public_key_hex)
+    _require(not public_key_hex, "this build only accepts signed policies")
+    return validate(document)
+
+
 def is_expired(policy: dict, now: dt.datetime) -> bool:
     expires = policy.get("expires_at")
     return expires is not None and dt.datetime.fromisoformat(expires) <= now
@@ -150,17 +163,17 @@ class PolicyStore:
 
     def _read_cache(self) -> dict | None:
         try:
-            return verify_envelope(json.loads(self._cache_path.read_text()), self._public_key)
+            return parse_policy(json.loads(self._cache_path.read_text()), self._public_key)
         except FileNotFoundError:
             return None
         except (OSError, ValueError) as exc:
             log.warning("ignoring cached policy: %s", exc)
             return None
 
-    def _write_cache(self, envelope: dict) -> None:
+    def _write_cache(self, document) -> None:
         self._cache_path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self._cache_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(envelope))
+        tmp.write_text(json.dumps(document))
         os.replace(tmp, self._cache_path)
 
     def load(self) -> tuple[dict, str]:
@@ -169,9 +182,9 @@ class PolicyStore:
         try:
             body, date_header = self._fetch()
             self._clock.sync(date_header)
-            envelope = json.loads(body)
-            remote = verify_envelope(envelope, self._public_key)
-        except Exception as exc:  # network errors, bad JSON, bad signature: all fall back
+            document = json.loads(body)
+            remote = parse_policy(document, self._public_key)
+        except Exception as exc:  # network errors, bad JSON, invalid policy, bad signature: all fall back
             log.warning("could not fetch policy: %s", exc)
         else:
             now = self._clock.now()
@@ -180,7 +193,7 @@ class PolicyStore:
             elif cached is not None and remote["version"] < cached["version"]:
                 log.warning("remote policy v%s is older than cached v%s", remote["version"], cached["version"])
             else:
-                self._write_cache(envelope)
+                self._write_cache(document)
                 return remote, "remote"
 
         if cached is not None and not is_expired(cached, self._clock.now()):

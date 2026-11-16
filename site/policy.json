@@ -1,0 +1,87 @@
+{
+  "version": 1,
+  "expires_at": null,
+  "schedule": {
+    "timezone": "Asia/Kolkata",
+    "windows": [
+      {
+        "days": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "start": "09:30",
+        "end": "14:30"
+      }
+    ],
+    "skip_dates": []
+  },
+  "chrome": {
+    "URLBlocklist": [
+      "*"
+    ],
+    "URLAllowlist": [
+      "stayqrious.com",
+      "8x8.vc",
+      "daily.co",
+      "accounts.google.com",
+      "accounts.youtube.com",
+      "www.youtube.com",
+      "www.youtube-nocookie.com",
+      "videodelivery.net",
+      "docs.google.com"
+    ],
+    "RestoreOnStartup": 4,
+    "RestoreOnStartupURLs": [
+      "https://stayqrious.com"
+    ],
+    "HomepageLocation": "https://stayqrious.com",
+    "NewTabPageLocation": "https://stayqrious.com",
+    "IncognitoModeAvailability": 1,
+    "BrowserGuestModeEnabled": false,
+    "BrowserAddPersonEnabled": false,
+    "DeveloperToolsAvailability": 2,
+    "ExtensionInstallBlocklist": [
+      "*"
+    ],
+    "DownloadRestrictions": 3
+  },
+  "processes": {
+    "mode": "blocklist",
+    "allow": [],
+    "block": [
+      "msedge.exe",
+      "firefox.exe",
+      "brave.exe",
+      "opera.exe",
+      "vivaldi.exe",
+      "iexplore.exe",
+      "safari",
+      "firefox",
+      "brave browser",
+      "opera",
+      "vivaldi",
+      "microsoft edge",
+      "firefox-bin",
+      "brave",
+      "microsoft-edge",
+      "chromium",
+      "chromium-browser",
+      "discord.exe",
+      "discord",
+      "steam.exe",
+      "steam",
+      "epicgameslauncher.exe",
+      "robloxplayerbeta.exe",
+      "roblox",
+      "minecraft.exe",
+      "minecraftlauncher.exe",
+      "telegram.exe",
+      "telegram",
+      "whatsapp.exe",
+      "whatsapp"
+    ]
+  }
+}
