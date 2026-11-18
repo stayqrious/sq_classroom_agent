@@ -114,6 +114,7 @@ def main(argv=None) -> int:
         print(json.dumps({
             "source": source,
             "version": policy["version"],
+            "class_hours": schedule.describe(policy["schedule"], now),
             "class_hours_active": schedule.is_active(policy["schedule"], now),
             "seconds_until_change": until,
             "schedule": policy["schedule"],

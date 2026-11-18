@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from sq_classroom.default_policy import DEFAULT_POLICY
-from sq_classroom.schedule import is_active, seconds_until_change
+from sq_classroom.schedule import describe, is_active, seconds_until_change
 
 IST = ZoneInfo("Asia/Kolkata")
 SCHEDULE = DEFAULT_POLICY["schedule"]
@@ -50,3 +50,12 @@ def test_seconds_until_change():
 
 def test_no_windows_means_no_change():
     assert seconds_until_change({**SCHEDULE, "windows": []}, ist(2026, 11, 12, 9, 0)) is None
+
+
+def test_describe_reads_like_a_timetable():
+    sched = {"timezone": "Asia/Kolkata", "windows": [{"days": [1, 2, 3, 4, 5], "start": "09:30", "end": "14:30"}]}
+    assert describe(sched) == "Mon-Fri 09:30-14:30 IST"
+    sched["windows"] = [{"days": [1, 3], "start": "10:00", "end": "12:00"}, {"days": [6, 7, 5], "start": "09:00", "end": "11:00"}]
+    assert describe(sched) == "Mon, Wed 10:00-12:00; Fri-Sun 09:00-11:00 IST"
+    sched["windows"] = []
+    assert describe(sched) == "no class hours set"

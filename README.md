@@ -1,12 +1,16 @@
 # StayQrious classroom agent
 
-A small Python service for student laptops. On weekdays from **09:30 to 14:30 (IST)** it:
+A small Python service for student laptops. During class hours it:
 
 - **locks Chrome down** by writing Chrome's **local machine policy**: block every site
   except an allowlist, turn off incognito, guest mode, extra profiles, developer tools,
   extensions and downloads, and optionally allow only edu Google accounts to sign in;
 - **closes disallowed apps** (other browsers, games, chat apps) owned by the student;
 - **removes everything again** when class hours end.
+
+Class hours come from the `schedule` in the policy file (now **Mon-Fri 09:30-14:30 IST**).
+Nothing in the app has them built in except the offline default: the Windows installer reads
+them from the published file to show them, and `sq-classroom status` prints them.
 
 The allow and block lists, and the schedule, are one static file,
 [`site/policy.json`](site/policy.json), published by **Cloudflare Pages** at

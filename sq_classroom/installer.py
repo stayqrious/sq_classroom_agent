@@ -11,6 +11,7 @@ Running ``install`` again over an existing install upgrades it in place. ``unins
 the agent, removes the Chrome policy it wrote, and deletes its files.
 """
 
+import json
 import os
 import shutil
 import subprocess
@@ -22,7 +23,7 @@ from xml.sax.saxutils import escape
 
 import psutil
 
-from . import __version__, config
+from . import __version__, config, schedule
 from .chrome_policy import backend_for_platform
 
 IS_COMPILED = "__compiled__" in globals()  # set by Nuitka in compiled modules
@@ -357,7 +358,9 @@ def install() -> str:
     if not is_admin():
         raise InstallError("administrator rights are needed (on macOS and Linux, run with sudo)")
     {"win32": _windows_install, "darwin": _mac_install}.get(sys.platform, _linux_install)()
-    return f"{DISPLAY_NAME} {__version__} is installed and running from {install_dir()}."
+    return (f"{DISPLAY_NAME} {__version__} is installed and running from {install_dir()}.\n\n"
+            f"Class hours now: {class_hours()}. They follow the online policy, so changes there apply "
+            "without reinstalling.")
 
 
 def uninstall() -> str:
@@ -365,6 +368,18 @@ def uninstall() -> str:
         raise InstallError("administrator rights are needed (on macOS and Linux, run with sudo)")
     {"win32": _windows_uninstall, "darwin": _mac_uninstall}.get(sys.platform, _linux_uninstall)()
     return f"{DISPLAY_NAME} has been removed, along with its Chrome policy."
+
+
+def class_hours() -> str:
+    """The class hours in the published policy, or in the built-in one if it can't be downloaded."""
+    from .default_policy import DEFAULT_POLICY  # noqa: PLC0415
+    from .policy import http_fetcher, parse_policy  # noqa: PLC0415
+
+    try:
+        body, _ = http_fetcher(config.POLICY_URL, config.HTTP_TIMEOUT_SECONDS)()
+        return schedule.describe(parse_policy(json.loads(body), config.PUBLIC_KEY_HEX)["schedule"])
+    except (OSError, ValueError):  # offline, or a bad file: the agent would also use its fallback
+        return schedule.describe(DEFAULT_POLICY["schedule"])
 
 
 # --- Windows double-click experience -----------------------------------------------------------
@@ -421,9 +436,10 @@ def windows_setup() -> int:
     hide_console()
     if is_installed_copy():
         message_box(f"{DISPLAY_NAME} is installed and runs automatically.\n\n"
+                    f"Class hours: {class_hours()}.\n\n"
                     "To remove it, open Settings > Apps > Installed apps.")
         return 0
-    if not confirm(f"Install {DISPLAY_NAME} on this PC?\n\nDuring class hours (weekdays 9:30-14:30) "
+    if not confirm(f"Install {DISPLAY_NAME} on this PC?\n\nDuring class hours ({class_hours()}) "
                    "Chrome will open only school websites, and games and other browsers will be closed."):
         return 1
     if not is_admin():

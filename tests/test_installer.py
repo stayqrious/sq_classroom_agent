@@ -75,3 +75,23 @@ def test_started_from_shell_looks_past_the_onefile_launcher(monkeypatch):
     assert installer.started_from_shell() is True
     using(["cmd.exe"])
     assert installer.started_from_shell() is True
+
+
+def test_class_hours_come_from_the_published_policy(monkeypatch):
+    import json
+
+    from sq_classroom import policy
+    from sq_classroom.default_policy import DEFAULT_POLICY
+
+    published = json.loads(json.dumps(DEFAULT_POLICY))
+    published["schedule"]["windows"] = [{"days": [1, 2, 3], "start": "10:00", "end": "13:00"}]
+    monkeypatch.setattr(policy, "http_fetcher", lambda url, timeout: lambda: (json.dumps(published).encode(), None))
+    assert installer.class_hours() == "Mon-Wed 10:00-13:00 IST"
+
+    def offline(url, timeout):
+        def fetch():
+            raise OSError("no network")
+        return fetch
+
+    monkeypatch.setattr(policy, "http_fetcher", offline)
+    assert installer.class_hours() == "Mon-Fri 09:30-14:30 IST"  # the built-in default

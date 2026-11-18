@@ -31,3 +31,29 @@ def seconds_until_change(schedule: dict, now_utc: dt.datetime, horizon_days: int
             edges.append(dt.datetime.combine(day, end, tz))
     future = [edge for edge in edges if edge > local]
     return (min(future) - local).total_seconds() if future else None
+
+
+_DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+
+def _days_text(days) -> str:
+    """[1, 2, 3, 4, 5] -> "Mon-Fri"; [1, 3, 6, 7] -> "Mon, Wed, Sat, Sun"."""
+    days, parts, i = sorted(set(days)), [], 0
+    while i < len(days):
+        j = i
+        while j + 1 < len(days) and days[j + 1] == days[j] + 1:
+            j += 1
+        first, last = _DAY_NAMES[days[i] - 1], _DAY_NAMES[days[j] - 1]
+        parts.append(first if i == j else f"{first}, {last}" if j == i + 1 else f"{first}-{last}")
+        i = j + 1
+    return ", ".join(parts)
+
+
+def describe(schedule: dict, now_utc: dt.datetime | None = None) -> str:
+    """Class hours for people, e.g. "Mon-Fri 09:30-14:30 IST"."""
+    if not schedule["windows"]:
+        return "no class hours set"
+    now_utc = now_utc or dt.datetime.now(dt.timezone.utc)
+    zone = now_utc.astimezone(ZoneInfo(schedule["timezone"])).tzname()
+    hours = "; ".join(f"{_days_text(w['days'])} {w['start']}-{w['end']}" for w in schedule["windows"])
+    return f"{hours} {zone}"
