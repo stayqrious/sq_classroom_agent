@@ -168,3 +168,14 @@ def test_per_platform_process_rules_are_validated():
 
 def test_local_files_are_not_cache_busted():
     assert policy.cache_busted("file:///tmp/policy.json", 5) == "file:///tmp/policy.json"
+
+
+def test_only_stayq_accounts_can_be_a_chrome_profile():
+    import re
+
+    chrome = json.loads(PUBLISHED.read_text())["chrome"]
+    assert chrome["BrowserSignin"] == 2 and chrome["BrowserGuestModeEnabled"] is False
+    pattern = chrome["RestrictSigninToPattern"]
+    assert re.fullmatch(pattern, "student@stayq.edu.in")
+    for other in ("me@gmail.com", "x@stayq.edu.in.evil.com", "x@notstayq.edu.in", "x@stayqXeduXin"):
+        assert not re.search(pattern, other), other

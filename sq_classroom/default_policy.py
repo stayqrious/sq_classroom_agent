@@ -4,7 +4,6 @@ It is compiled into the executable, so it cannot be edited on the device. Keep i
 in step with site/policy.json, the published policy the agent normally downloads.
 """
 
-from . import config
 
 _chrome = {
     # Block everything except the class domains. A bare host covers its subdomains.
@@ -139,15 +138,17 @@ _chrome = {
     "NewTabPageLocation": "https://stayqrious.com",
     "IncognitoModeAvailability": 1,  # incognito disabled
     "BrowserGuestModeEnabled": False,
-    "BrowserAddPersonEnabled": False,
+    # Only StayQrious accounts: Chrome asks for a sign-in before it opens (Windows and macOS;
+    # applies after Chrome restarts), accepts only @stayq.edu.in, and locks profiles signed in
+    # with any other account. Adding a profile stays possible so a student whose only profile
+    # is personal can create the school one; every new profile must sign in the same way.
+    "BrowserSignin": 2,
+    "RestrictSigninToPattern": ".*@stayq\\.edu\\.in$",
+    "BrowserAddPersonEnabled": True,
     "DeveloperToolsAvailability": 2,  # developer tools disabled
     "ExtensionInstallBlocklist": ["*"],
     "DownloadRestrictions": 3,  # block all downloads
 }
-
-if config.EDU_SIGNIN_PATTERN:
-    _chrome["BrowserSignin"] = 2  # force sign-in (Windows and macOS)
-    _chrome["RestrictSigninToPattern"] = config.EDU_SIGNIN_PATTERN
 
 DEFAULT_POLICY = {
     "version": 0,

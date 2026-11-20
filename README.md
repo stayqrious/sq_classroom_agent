@@ -78,10 +78,25 @@ Useful `chrome` entries:
   (`stayqrious.com`) covers its subdomains. List every host the class needs as a page or
   frame: video calls (`8x8.vc`, `daily.co`), Google sign-in (`accounts.google.com`),
   embedded videos.
-- `BrowserSignin: 2` with `RestrictSigninToPattern: ".*@yourschool\\.edu"`: only edu Google
-  accounts can sign in to Chrome. Force sign-in works on Windows and macOS only.
+- `BrowserSignin: 2` with `RestrictSigninToPattern: ".*@stayq\\.edu\\.in$"`: only StayQrious
+  Google accounts can be used as a Chrome profile (see below).
 - `RestoreOnStartupURLs`, `HomepageLocation`, `NewTabPageLocation`: open StayQrious instead
   of a blocked page. Chrome ignores these on Windows PCs that aren't domain-joined.
+
+## Chrome profiles: only @stayq.edu.in
+
+During class Chrome accepts only a profile signed in with an `@stayq.edu.in` Google account:
+
+- Chrome asks for a sign-in before it opens, and accepts only `@stayq.edu.in` addresses
+  (`BrowserSignin: 2`, `RestrictSigninToPattern`).
+- Profiles signed in with any other account (a personal Gmail) are locked until class ends.
+- Guest mode is off. Adding a profile is allowed, so a student whose only profile is
+  personal can add the school one; every profile must sign in the same way.
+
+Chrome applies the forced sign-in when it next starts, so a Chrome window left open from
+before class keeps its profile until it is closed. Forced sign-in works on Windows and macOS;
+on Linux the address check applies but Chrome doesn't force a sign-in. Signing in to Google
+websites (Gmail in a tab) with a personal account is not blocked by these two policies.
 
 ## Apps on Windows: only the allowlist runs
 
@@ -159,7 +174,7 @@ the tag doesn't match `__version__`.
 
 ## Building
 
-Check `POLICY_URL` and, if wanted, the public key and the edu sign-in pattern in
+Check `POLICY_URL` and, if wanted, the public key in
 [`sq_classroom/config.py`](sq_classroom/config.py). Then build on each OS:
 
 ```sh

@@ -17,9 +17,6 @@ POLICY_URL = os.environ.get("SQ_CLASSROOM_POLICY_URL", DEFAULT_POLICY_URL)
 # policies are accepted; when empty (the default), the plain JSON file is accepted.
 PUBLIC_KEY_HEX = os.environ.get("SQ_CLASSROOM_PUBLIC_KEY", "")
 
-# Regex for the only Google accounts allowed to sign in to Chrome during class,
-# e.g. r".*@yourschool\.edu". Empty leaves sign-in unrestricted in the default policy.
-EDU_SIGNIN_PATTERN = os.environ.get("SQ_CLASSROOM_EDU_SIGNIN_PATTERN", "")
 
 REFRESH_SECONDS = 600  # how often to re-fetch the policy
 ACTIVE_TICK_SECONDS = 2  # enforcement interval during class hours
