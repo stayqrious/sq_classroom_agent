@@ -30,15 +30,15 @@ ESSENTIALS = {
     "securityhealthsystray.exe", "lockapp.exe", "logonui.exe", "winlogon.exe", "csrss.exe", "audiodg.exe",
     "systemsettings.exe", "systemsettingsbroker.exe", "svchost.exe", "dllhost.exe", "backgroundtaskhost.exe",
     "msedgewebview2.exe", "smartscreen.exe", "credentialuibroker.exe", "splwow64.exe", "printdialog.exe",
-    "osk.exe", "tabtip.exe", "narrator.exe", "magnify.exe",
+    "osk.exe", "tabtip.exe", "narrator.exe", "magnify.exe", "defendersessionhelper.exe",
     # macOS
     "finder", "dock", "systemuiserver", "loginwindow", "windowserver", "controlcenter",
     "notificationcenter", "spotlight", "coreaudiod", "universalaccessd",
     # Linux desktops
     "systemd", "gnome-shell", "gnome-session-binary", "plasmashell", "kwin_x11", "kwin_wayland",
     "xorg", "xwayland", "pipewire", "pulseaudio", "wireplumber", "dbus-daemon", "dbus-broker",
-    # The agent (its own PID is also skipped)
-    "sq-classroom.exe", "sq-classroom",
+    # The agent (its own PID is also skipped) and its setup file, so upgrades work during class
+    "sq-classroom.exe", "sq-classroom", "stayqrious-classroom-setup.exe",
 }
 
 _WINDOWS_SYSTEM_PREFIXES = ("nt authority\\", "window manager\\", "font driver host\\", "nt service\\")

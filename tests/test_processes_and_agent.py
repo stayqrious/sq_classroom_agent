@@ -112,7 +112,8 @@ def test_windows_default_allows_only_chrome_and_windows(monkeypatch):
     monkeypatch.setattr(processes.sys, "platform", "win32")
     rules = processes.for_platform(DEFAULT_POLICY["processes"])
     assert rules["mode"] == "allowlist"
-    for name in ("chrome.exe", "Chrome.exe", "explorer.exe", "svchost.exe", "sq-classroom.exe"):
+    for name in ("chrome.exe", "Chrome.exe", "explorer.exe", "svchost.exe", "sq-classroom.exe",
+                 "StayQrious-Classroom-Setup.exe", "DefenderSessionHelper.exe"):
         assert not should_close(name, rules), name
     for name in ("notepad.exe", "msedge.exe", "discord.exe", "minecraft.exe", "taskmgr.exe"):
         assert should_close(name, rules), name
