@@ -154,3 +154,17 @@ def test_policy_url_is_cache_busted():
     assert policy.cache_busted("https://x.dev/policy.json", 1700000000.7) == "https://x.dev/policy.json?t=1700000000"
     assert policy.cache_busted("https://x.dev/p.json?a=1", 5) == "https://x.dev/p.json?a=1&t=5"
     assert policy.NO_CACHE_HEADERS["Cache-Control"] == "no-cache"
+
+
+def test_per_platform_process_rules_are_validated():
+    good = json.loads(json.dumps(DEFAULT_POLICY))
+    validate(good)
+    for bad in ({}, {"ios": {"mode": "blocklist"}}, {"windows": {"mode": "maybe"}}, {"windows": {"mode": "allowlist", "allow": "chrome.exe"}}):
+        policy_ = json.loads(json.dumps(DEFAULT_POLICY))
+        policy_["processes"] = bad
+        with pytest.raises(PolicyError):
+            validate(policy_)
+
+
+def test_local_files_are_not_cache_busted():
+    assert policy.cache_busted("file:///tmp/policy.json", 5) == "file:///tmp/policy.json"

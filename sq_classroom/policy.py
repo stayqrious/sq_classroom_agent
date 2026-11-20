@@ -90,10 +90,24 @@ def validate(policy) -> dict:
 
     processes = policy.get("processes")
     _require(isinstance(processes, dict), "processes must be an object")
-    _require(processes.get("mode") in ("blocklist", "allowlist"), "processes.mode must be blocklist or allowlist")
-    _require(_is_str_list(processes.get("allow", [])), "processes.allow must be a list of names")
-    _require(_is_str_list(processes.get("block", [])), "processes.block must be a list of names")
+    if "mode" in processes:
+        _validate_process_rules(processes, "processes")
+    else:
+        _require(bool(processes) and set(processes) <= _PLATFORMS,
+                 "processes must have a mode, or windows / macos / linux sections")
+        for platform, rules in processes.items():
+            _validate_process_rules(rules, f"processes.{platform}")
     return policy
+
+
+_PLATFORMS = {"windows", "macos", "linux"}
+
+
+def _validate_process_rules(rules, where: str) -> None:
+    _require(isinstance(rules, dict), f"{where} must be an object")
+    _require(rules.get("mode") in ("blocklist", "allowlist"), f"{where}.mode must be blocklist or allowlist")
+    _require(_is_str_list(rules.get("allow", [])), f"{where}.allow must be a list of names")
+    _require(_is_str_list(rules.get("block", [])), f"{where}.block must be a list of names")
 
 
 def verify_envelope(envelope, public_key_hex: str) -> dict:
@@ -154,6 +168,8 @@ NO_CACHE_HEADERS = {
 
 def cache_busted(url: str, now: float) -> str:
     """Add a changing query parameter, so even a proxy that ignores the headers misses its cache."""
+    if not url.startswith(("https://", "http://")):
+        return url  # a local file (tests) has no cache, and a query would break its path
     return f"{url}{'&' if '?' in url else '?'}t={int(now)}"
 
 

@@ -10,7 +10,8 @@ import sys
 from pathlib import Path
 
 # The policy file: site/policy.json in this repository, published by Cloudflare Pages.
-POLICY_URL = os.environ.get("SQ_CLASSROOM_POLICY_URL", "https://stayqrious-classroom.pages.dev/policy.json")
+DEFAULT_POLICY_URL = "https://stayqrious-classroom.pages.dev/policy.json"
+POLICY_URL = os.environ.get("SQ_CLASSROOM_POLICY_URL", DEFAULT_POLICY_URL)
 
 # Optional: Ed25519 public key (hex) from tools/sign_policy.py. When set, only signed
 # policies are accepted; when empty (the default), the plain JSON file is accepted.

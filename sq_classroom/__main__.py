@@ -16,7 +16,7 @@ import logging
 import logging.handlers
 import sys
 
-from . import __version__, config, installer, schedule
+from . import __version__, config, installer, processes, schedule
 from .agent import Agent
 from .chrome_policy import backend_for_platform
 from .policy import Clock, PolicyStore, http_fetcher
@@ -65,7 +65,8 @@ def _install_or_uninstall(args) -> int:
 
     if windows and not installer.is_admin():
         # Ask for administrator rights (UAC) and let the elevated copy do the work and report back.
-        if installer.relaunch_elevated(f"{args.command} --gui --yes"):
+        policy_url = f' --policy-url "{args.policy_url}"' if args.policy_url else ""
+        if installer.relaunch_elevated(f"{args.command} --gui --yes{policy_url}"):
             return 0
         message = "This needs administrator permission."
         installer.message_box(message, 0x10) if args.gui else print(f"error: {message}", file=sys.stderr)
@@ -91,8 +92,12 @@ def main(argv=None) -> int:
     parser.add_argument("-v", "--verbose", action="store_true")
     parser.add_argument("--gui", action="store_true", help="report with dialog boxes (Windows)")
     parser.add_argument("--yes", action="store_true", help="do not ask for confirmation")
+    parser.add_argument("--policy-url", help="use this policy instead of the published one (for tests); "
+                        "install passes it on to the service")
     parser.add_argument("--version", action="version", version=__version__)
     args = parser.parse_args(argv)
+    if args.policy_url:
+        config.POLICY_URL = args.policy_url
     _setup_logging(args.verbose, to_file=args.command == "run")
 
     if args.command in ("install", "uninstall"):
@@ -118,6 +123,7 @@ def main(argv=None) -> int:
             "class_hours_active": schedule.is_active(policy["schedule"], now),
             "seconds_until_change": until,
             "schedule": policy["schedule"],
+            "would_close_in_class": processes.would_close(policy["processes"]),
             "installed": installer.installed_exe().exists(),
         }, indent=2))
         return 0

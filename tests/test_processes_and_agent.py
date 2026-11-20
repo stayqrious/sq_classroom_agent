@@ -19,7 +19,7 @@ def test_allowlist_mode_keeps_essentials_and_block_wins():
     cfg = {"mode": "allowlist", "allow": ["notepad.exe", "steam.exe"], "block": ["steam.exe"]}
     assert not should_close("notepad.exe", cfg)
     assert not should_close("explorer.exe", cfg)
-    assert not should_close("chrome.exe", cfg)
+    assert should_close("chrome.exe", cfg)  # Chrome runs only if it is in "allow"
     assert should_close("game.exe", cfg)
     assert should_close("steam.exe", cfg)
 
@@ -104,3 +104,50 @@ def test_only_human_accounts_are_touched(monkeypatch):
     assert processes.is_human_process(FakeProc(username="LAPTOP\\student"))
     assert not processes.is_human_process(FakeProc(username="NT AUTHORITY\\SYSTEM"))
     assert not processes.is_human_process(FakeProc(username=None))
+
+
+def test_windows_default_allows_only_chrome_and_windows(monkeypatch):
+    from sq_classroom import processes
+
+    monkeypatch.setattr(processes.sys, "platform", "win32")
+    rules = processes.for_platform(DEFAULT_POLICY["processes"])
+    assert rules["mode"] == "allowlist"
+    for name in ("chrome.exe", "Chrome.exe", "explorer.exe", "svchost.exe", "sq-classroom.exe"):
+        assert not should_close(name, rules), name
+    for name in ("notepad.exe", "msedge.exe", "discord.exe", "minecraft.exe", "taskmgr.exe"):
+        assert should_close(name, rules), name
+
+
+def test_macos_and_linux_keep_closing_only_listed_apps(monkeypatch):
+    from sq_classroom import processes
+
+    for platform, other_browser in (("darwin", "Safari"), ("linux", "firefox")):
+        monkeypatch.setattr(processes.sys, "platform", platform)
+        rules = processes.for_platform(DEFAULT_POLICY["processes"])
+        assert rules["mode"] == "blocklist"
+        assert should_close(other_browser, rules)
+        assert not should_close("cfprefsd", rules)  # a background program the student runs
+
+
+def test_shared_rules_and_missing_sections(monkeypatch):
+    from sq_classroom import processes
+
+    shared = {"mode": "blocklist", "block": ["steam"]}
+    assert processes.for_platform(shared) is shared
+    monkeypatch.setattr(processes.sys, "platform", "linux")
+    assert not should_close("anything", processes.for_platform({"windows": {"mode": "allowlist"}}))
+
+
+def test_would_close_lists_without_killing(monkeypatch):
+    from sq_classroom import processes
+
+    class Proc:
+        def __init__(self, pid, name):
+            self.info = {"pid": pid, "name": name, "username": "LAPTOP\\student"}
+
+        def kill(self):
+            raise AssertionError("must not kill")
+
+    monkeypatch.setattr(processes.sys, "platform", "win32")
+    monkeypatch.setattr(processes.psutil, "process_iter", lambda attrs: [Proc(10, "notepad.exe"), Proc(11, "chrome.exe"), Proc(12, "notepad.exe")])
+    assert processes.would_close(DEFAULT_POLICY["processes"]) == ["notepad.exe"]

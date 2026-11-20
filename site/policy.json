@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "expires_at": null,
   "schedule": {
     "timezone": "Asia/Kolkata",
@@ -152,39 +152,54 @@
     "DownloadRestrictions": 3
   },
   "processes": {
-    "mode": "blocklist",
-    "allow": [],
-    "block": [
-      "msedge.exe",
-      "firefox.exe",
-      "brave.exe",
-      "opera.exe",
-      "vivaldi.exe",
-      "iexplore.exe",
-      "safari",
-      "firefox",
-      "brave browser",
-      "opera",
-      "vivaldi",
-      "microsoft edge",
-      "firefox-bin",
-      "brave",
-      "microsoft-edge",
-      "chromium",
-      "chromium-browser",
-      "discord.exe",
-      "discord",
-      "steam.exe",
-      "steam",
-      "epicgameslauncher.exe",
-      "robloxplayerbeta.exe",
-      "roblox",
-      "minecraft.exe",
-      "minecraftlauncher.exe",
-      "telegram.exe",
-      "telegram",
-      "whatsapp.exe",
-      "whatsapp"
-    ]
+    "windows": {
+      "mode": "allowlist",
+      "allow": [
+        "chrome.exe",
+        "chrome_proxy.exe",
+        "chrome_pwa_launcher.exe",
+        "notification_helper.exe"
+      ],
+      "block": []
+    },
+    "macos": {
+      "mode": "blocklist",
+      "allow": [],
+      "block": [
+        "safari",
+        "firefox",
+        "brave browser",
+        "opera",
+        "vivaldi",
+        "microsoft edge",
+        "chromium",
+        "discord",
+        "steam",
+        "roblox",
+        "robloxplayer",
+        "minecraft",
+        "telegram",
+        "whatsapp"
+      ]
+    },
+    "linux": {
+      "mode": "blocklist",
+      "allow": [],
+      "block": [
+        "firefox",
+        "firefox-bin",
+        "brave",
+        "opera",
+        "vivaldi",
+        "microsoft-edge",
+        "msedge",
+        "chromium",
+        "chromium-browser",
+        "discord",
+        "steam",
+        "telegram-desktop",
+        "whatsapp"
+      ]
+    }
   }
 }

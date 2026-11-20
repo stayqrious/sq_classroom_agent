@@ -159,17 +159,35 @@ DEFAULT_POLICY = {
     },
     "chrome": _chrome,
     "processes": {
-        "mode": "blocklist",
-        "allow": [],
-        "block": [
-            # Other browsers, so Chrome's local policy cannot be sidestepped.
-            "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe", "iexplore.exe",
-            "safari", "firefox", "brave browser", "opera", "vivaldi", "microsoft edge",
-            "firefox-bin", "brave", "microsoft-edge", "chromium", "chromium-browser",
-            # Common distractions.
-            "discord.exe", "discord", "steam.exe", "steam", "epicgameslauncher.exe",
-            "robloxplayerbeta.exe", "roblox", "minecraft.exe", "minecraftlauncher.exe",
-            "telegram.exe", "telegram", "whatsapp.exe", "whatsapp",
-        ],
+        # Windows: during class only the apps in "allow" run (Windows' own processes are
+        # never closed, see processes.ESSENTIALS). Everything else the student opens is closed.
+        "windows": {
+            "mode": "allowlist",
+            "allow": [
+                "chrome.exe",  # Google Chrome
+                "chrome_proxy.exe",  # Chrome shortcuts and installed web apps
+                "chrome_pwa_launcher.exe",
+                "notification_helper.exe",  # Chrome notifications
+            ],
+            "block": [],
+        },
+        # macOS and Linux run many background programs as the student, which an allowlist
+        # would close too, so there only the listed apps are closed.
+        "macos": {
+            "mode": "blocklist",
+            "allow": [],
+            "block": [
+                "safari", "firefox", "brave browser", "opera", "vivaldi", "microsoft edge", "chromium",
+                "discord", "steam", "roblox", "robloxplayer", "minecraft", "telegram", "whatsapp",
+            ],
+        },
+        "linux": {
+            "mode": "blocklist",
+            "allow": [],
+            "block": [
+                "firefox", "firefox-bin", "brave", "opera", "vivaldi", "microsoft-edge", "msedge",
+                "chromium", "chromium-browser", "discord", "steam", "telegram-desktop", "whatsapp",
+            ],
+        },
     },
 }

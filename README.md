@@ -5,7 +5,9 @@ A small Python service for student laptops. During class hours it:
 - **locks Chrome down** by writing Chrome's **local machine policy**: block every site
   except an allowlist, turn off incognito, guest mode, extra profiles, developer tools,
   extensions and downloads, and optionally allow only edu Google accounts to sign in;
-- **closes disallowed apps** (other browsers, games, chat apps) owned by the student;
+- **closes apps that aren't allowed**: on Windows every app the student opens except those in
+  the allowlist (Chrome) and Windows' own processes; on macOS and Linux, listed apps (other
+  browsers, games, chat apps);
 - **removes everything again** when class hours end.
 
 Class hours come from the `schedule` in the policy file (now **Mon-Fri 09:30-14:30 IST**).
@@ -68,7 +70,7 @@ device, open `chrome://policy`.
 | `expires_at` | ISO 8601 with timezone, or `null`. An expired policy is not used. |
 | `schedule` | `timezone`; `windows` (`days` 1 = Monday … 7 = Sunday, `start` and `end` as `HH:MM`, end not included); `skip_dates` (holidays, `YYYY-MM-DD`). |
 | `chrome` | Chrome policy name → value, written as local policy during class. Any [Chrome policy](https://chromeenterprise.google/policies/) works. |
-| `processes` | `mode` (`blocklist` or `allowlist`), `allow`, `block`: process names, case-insensitive (`discord.exe` on Windows, `Discord` on macOS). `block` always wins. In `allowlist` mode, OS essentials and Chrome are never closed. |
+| `processes` | One section per OS, `windows`, `macos` and `linux` (or one set of rules for all). Each has `mode` (`blocklist` or `allowlist`), `allow` and `block`: process names, case-insensitive (`chrome.exe` on Windows, `Discord` on macOS). `allowlist` closes every app the student runs except those in `allow` and the OS's own processes; `blocklist` closes only those in `block`. `block` always wins. |
 
 Useful `chrome` entries:
 
@@ -81,7 +83,24 @@ Useful `chrome` entries:
 - `RestoreOnStartupURLs`, `HomepageLocation`, `NewTabPageLocation`: open StayQrious instead
   of a blocked page. Chrome ignores these on Windows PCs that aren't domain-joined.
 
-## Changing the allowlist
+## Apps on Windows: only the allowlist runs
+
+During class, Windows closes every program the student starts unless its name is in
+`processes.windows.allow`. Today that is Chrome only (`chrome.exe` and its helpers). Windows'
+own processes (the desktop, Start menu, sign-in, input, printing, accessibility tools) are
+never closed: see `ESSENTIALS` in [`sq_classroom/processes.py`](sq_classroom/processes.py).
+
+To allow another app, add its process name (as Task Manager's **Details** tab shows it, e.g.
+`zoom.exe`) to `processes.windows.allow` in `site/policy.json`, bump `version` and merge.
+
+Before rolling out, run `sq-classroom status` on a typical student laptop: its
+`would_close_in_class` list shows every running program that class hours would close. Laptop
+makers' helpers (brightness keys, audio panels) may show up there; add any that are needed.
+
+macOS and Linux run many background programs as the student, so an allowlist would close
+those too. There the agent closes only the apps in `block`.
+
+## Changing the website allowlist
 
 1. Edit [`site/policy.json`](site/policy.json), for example on GitHub with the pencil icon,
    and add one to `version`.
@@ -200,6 +219,8 @@ pip install -e '.[dev]' && pytest
 - **Chrome's restrictions on unmanaged Windows PCs:** a few policies are ignored on Windows
   PCs that aren't domain-joined (the start-page ones above, for example). Check
   `chrome://policy` on a real student laptop, which shows any ignored policy with a reason.
+- **Windows app allowlist:** tested on CI's Windows Server runners, not yet on a student's
+  Windows 10/11 laptop. Check `would_close_in_class` from `sq-classroom status` on one first.
 - **macOS:** the Managed Preferences writer is unit-tested but not yet tried on a Mac.
   Verify it with `chrome://policy`.
 - **Automation tools stop working during class:** `DeveloperToolsAvailability: 2` also turns

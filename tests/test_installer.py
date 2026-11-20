@@ -95,3 +95,14 @@ def test_class_hours_come_from_the_published_policy(monkeypatch):
 
     monkeypatch.setattr(policy, "http_fetcher", offline)
     assert installer.class_hours() == "Mon-Fri 09:30-14:30 IST"  # the built-in default
+
+
+def test_a_policy_url_given_at_install_is_passed_to_the_service(monkeypatch):
+    assert installer.service_arguments() == ["run"]
+    monkeypatch.setattr(installer.config, "POLICY_URL", "file:///C:/Program Data/ci policy.json")
+    assert installer.service_arguments() == ["run", "--policy-url", "file:///C:/Program Data/ci policy.json"]
+    assert '<Arguments>run --policy-url "file:///C:/Program Data/ci policy.json"</Arguments>' in installer.windows_task_xml(Path("C:/x.exe"))
+    plist = plistlib.loads(installer.mac_plist(Path("/x")).encode())
+    assert plist["ProgramArguments"] == ["/x", "run", "--policy-url", "file:///C:/Program Data/ci policy.json"]
+    monkeypatch.setattr(installer.config, "POLICY_URL", "https://example.com/a%20b.json")
+    assert "ExecStart=/x run --policy-url https://example.com/a%%20b.json" in installer.linux_unit(Path("/x"))

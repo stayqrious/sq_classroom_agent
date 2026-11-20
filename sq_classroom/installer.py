@@ -13,6 +13,7 @@ the agent, removes the Chrome policy it wrote, and deletes its files.
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -75,6 +76,14 @@ def is_installed_copy() -> bool:
 # --- Service definitions -----------------------------------------------------------------------
 
 
+def service_arguments() -> list[str]:
+    """What the service runs: ``run``, plus the policy URL if install was given another one (CI)."""
+    arguments = ["run"]
+    if config.POLICY_URL != config.DEFAULT_POLICY_URL:
+        arguments += ["--policy-url", config.POLICY_URL]
+    return arguments
+
+
 def windows_task_xml(exe: Path) -> str:
     """Task Scheduler definition: SYSTEM, at boot, never times out, restarts every minute on failure."""
     return f"""<?xml version="1.0" encoding="UTF-16"?>
@@ -110,7 +119,7 @@ def windows_task_xml(exe: Path) -> str:
   <Actions Context="Author">
     <Exec>
       <Command>{escape(str(exe))}</Command>
-      <Arguments>run</Arguments>
+      <Arguments>{escape(subprocess.list2cmdline(service_arguments()))}</Arguments>
     </Exec>
   </Actions>
 </Task>
@@ -125,7 +134,7 @@ def mac_plist(exe: Path) -> str:
 <dict>
   <key>Label</key><string>{MAC_LABEL}</string>
   <key>ProgramArguments</key>
-  <array><string>{escape(str(exe))}</string><string>run</string></array>
+  <array>{"".join(f"<string>{escape(a)}</string>" for a in [str(exe), *service_arguments()])}</array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>10</integer>
@@ -142,7 +151,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart={exe} run
+ExecStart={" ".join(shlex.quote(a).replace("%", "%%") for a in [str(exe), *service_arguments()])}
 Restart=always
 RestartSec=5
 User=root
