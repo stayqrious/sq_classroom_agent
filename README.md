@@ -27,12 +27,18 @@ Each release has one file per platform: no zip, nothing else to download.
 | Platform | File | Install |
 |---|---|---|
 | Windows | `StayQrious-Classroom-Setup.exe` | Double-click it, confirm, approve the admin prompt. |
-| macOS (Apple Silicon) | `StayQrious-Classroom-macOS` | `chmod +x StayQrious-Classroom-macOS && sudo ./StayQrious-Classroom-macOS install` |
+| macOS (Apple Silicon) | `StayQrious-Classroom-macOS.pkg` | Double-click it, follow the installer, enter an admin password. (`StayQrious-Classroom-macOS` is the same agent for Terminal: `sudo ./StayQrious-Classroom-macOS install`.) |
 | Linux | `StayQrious-Classroom-Linux` | `chmod +x StayQrious-Classroom-Linux && sudo ./StayQrious-Classroom-Linux install` |
 
 Get them from the repository's **Releases** page. Builds of any branch are also on each CI
 run's page under **Artifacts**. On Windows, uninstall from Settings → Apps → Installed apps.
-The builds are not code-signed yet, so SmartScreen and Gatekeeper warn before running them.
+The builds are not code-signed yet. Windows SmartScreen warns ("More info" > "Run anyway"),
+and macOS refuses to open the .pkg until you click **Open Anyway** in System Settings > Privacy
+& Security. Signing removes both (see Building).
+
+The Mac .pkg is built by [`tools/build_macos_pkg.sh`](tools/build_macos_pkg.sh): it carries the
+agent and a post-install script that runs `sq-classroom install`, so it installs exactly as the
+command line does. It installs only on Apple Silicon Macs with macOS 11 or later.
 
 ```
 edit site/policy.json ─► merge to main ─► Cloudflare Pages ─► /policy.json ─► agent on each laptop (every 10 min)
@@ -186,6 +192,9 @@ python -m nuitka --onefile --output-filename=StayQrious-Classroom-Setup.exe sq-c
 - **Linux:** Nuitka also needs `patchelf`.
 - **Sign the binaries** (Windows Authenticode, Apple Developer ID plus notarization).
   Otherwise antivirus tools will flag a program that runs as SYSTEM and closes other apps.
+  The Mac .pkg needs a **Developer ID Installer** certificate (`productbuild --sign`) and
+  notarization (`xcrun notarytool submit --wait`, then `xcrun stapler staple`); then it opens
+  with a plain double-click.
 
 ## Installing
 

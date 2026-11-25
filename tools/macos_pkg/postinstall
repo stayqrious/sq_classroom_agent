@@ -1,0 +1,6 @@
+#!/bin/sh
+# Runs as root when the .pkg is installed, from the installer's temporary folder, where the
+# agent sits next to this script. The agent installs itself as it does from the command line.
+set -e
+here="$(cd "$(dirname "$0")" && pwd)"
+"$here/sq-classroom" install

@@ -64,6 +64,17 @@ jobs:
         with:
           name: ${{ matrix.asset }}
           path: ${{ matrix.asset }}
+      - name: Build the double-click installer (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          version=$(python -c "import sq_classroom; print(sq_classroom.__version__)")
+          tools/build_macos_pkg.sh ${{ matrix.asset }} "$version" StayQrious-Classroom-macOS.pkg
+          pkgutil --check-signature StayQrious-Classroom-macOS.pkg || true  # unsigned for now
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: StayQrious-Classroom-macOS.pkg
+          path: StayQrious-Classroom-macOS.pkg
 
       - name: Install and uninstall (Windows)
         if: runner.os == 'Windows'
@@ -130,6 +141,21 @@ jobs:
           test ! -e /etc/systemd/system/sq-classroom.service
           echo "Linux install/uninstall OK"
 
+      - name: Install from the .pkg and uninstall (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -eux
+          sudo installer -pkg StayQrious-Classroom-macOS.pkg -target /
+          sudo launchctl print system/com.stayqrious.classroom | grep -E "state =|program ="
+          test -x /Library/StayQrious/Classroom/sq-classroom
+          log="/Library/Application Support/StayQrious/Classroom/agent.log"
+          for i in $(seq 60); do sudo test -f "$log" && break; sleep 1; done
+          sudo cat "$log"
+          sudo /Library/StayQrious/Classroom/sq-classroom uninstall
+          test ! -e /Library/StayQrious
+          test ! -e /Library/LaunchDaemons/com.stayqrious.classroom.plist
+          echo "macOS .pkg install/uninstall OK"
+
       - name: Install and uninstall (macOS)
         if: runner.os == 'macOS'
         run: |
@@ -178,8 +204,10 @@ jobs:
           approve the Windows admin prompt. To remove it: Settings > Apps > Installed apps >
           StayQrious Classroom > Uninstall.
 
-          **macOS (Apple Silicon):** download `StayQrious-Classroom-macOS`, then in Terminal:
-          `chmod +x StayQrious-Classroom-macOS && sudo ./StayQrious-Classroom-macOS install`
+          **macOS (Apple Silicon):** download `StayQrious-Classroom-macOS.pkg` and double-click it,
+          then follow the installer and enter an administrator password. (The plain
+          `StayQrious-Classroom-macOS` file is for installing from Terminal:
+          `sudo ./StayQrious-Classroom-macOS install`.)
 
           **Linux:** download `StayQrious-Classroom-Linux`, then:
           `chmod +x StayQrious-Classroom-Linux && sudo ./StayQrious-Classroom-Linux install`
@@ -188,6 +216,7 @@ jobs:
           (macOS) or `sudo /opt/sq-classroom/sq-classroom uninstall` (Linux).
 
           These builds are not code-signed yet, so Windows SmartScreen ("More info" > "Run anyway")
-          and macOS Gatekeeper will warn before running them.
+          warns before running them, and macOS refuses to open the .pkg at first: open System
+          Settings > Privacy & Security and click "Open Anyway".
           NOTES
           gh release create "$GITHUB_REF_NAME" dist/* --title "StayQrious Classroom $GITHUB_REF_NAME" --notes-file notes.md
