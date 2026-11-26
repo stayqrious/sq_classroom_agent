@@ -170,12 +170,8 @@ def test_local_files_are_not_cache_busted():
     assert policy.cache_busted("file:///tmp/policy.json", 5) == "file:///tmp/policy.json"
 
 
-def test_only_stayq_accounts_can_be_a_chrome_profile():
-    import re
 
-    chrome = json.loads(PUBLISHED.read_text())["chrome"]
-    assert chrome["BrowserSignin"] == 2 and chrome["BrowserGuestModeEnabled"] is False
-    pattern = chrome["RestrictSigninToPattern"]
-    assert re.fullmatch(pattern, "student@stayq.edu.in")
-    for other in ("me@gmail.com", "x@stayq.edu.in.evil.com", "x@notstayq.edu.in", "x@stayqXeduXin"):
-        assert not re.search(pattern, other), other
+def test_chrome_profiles_are_never_restricted_by_account():
+    # Forced sign-in with an account pattern can make Chrome delete non-matching profiles.
+    for chrome in (json.loads(PUBLISHED.read_text())["chrome"], DEFAULT_POLICY["chrome"]):
+        assert "BrowserSignin" not in chrome and "RestrictSigninToPattern" not in chrome
