@@ -13,9 +13,8 @@ PUBLISHED = Path(__file__).resolve().parent.parent / "site" / "policy.json"
 NOW = dt.datetime(2026, 11, 12, 4, 0, tzinfo=dt.timezone.utc)
 
 
-class FixedClock(Clock):
-    def __init__(self, now=NOW):
-        super().__init__(time_fn=lambda: now.timestamp())
+def FixedClock(now=NOW):  # noqa: N802 (reads like the class it stands in for)
+    return Clock.fixed(now)
 
 
 def fetcher_returning(envelope, date=None):
@@ -119,7 +118,8 @@ def test_signed_policy_without_a_configured_key_is_rejected(tmp_path, make_polic
 
 
 def test_clock_follows_server_date_header(tmp_path, make_policy, sign, public_key_hex):
-    clock = Clock(time_fn=lambda: NOW.timestamp())  # device clock says 04:00 UTC
+    clock = Clock(counter=lambda: 500.0, boot=lambda: "boot-1")  # no time known yet
+    assert clock.now() is None
     fetch = fetcher_returning(sign(make_policy()), date="Thu, 12 Nov 2026 10:00:00 GMT")
     store(tmp_path, fetch, public_key_hex, clock=clock).load()
     assert clock.now() == dt.datetime(2026, 11, 12, 10, 0, tzinfo=dt.timezone.utc)
@@ -151,8 +151,8 @@ def test_verify_envelope_rejects_garbage(public_key_hex):
 
 
 def test_policy_url_is_cache_busted():
-    assert policy.cache_busted("https://x.dev/policy.json", 1700000000.7) == "https://x.dev/policy.json?t=1700000000"
-    assert policy.cache_busted("https://x.dev/p.json?a=1", 5) == "https://x.dev/p.json?a=1&t=5"
+    assert policy.cache_busted("https://x.dev/policy.json", "ab12") == "https://x.dev/policy.json?t=ab12"
+    assert policy.cache_busted("https://x.dev/p.json?a=1", "5") == "https://x.dev/p.json?a=1&t=5"
     assert policy.NO_CACHE_HEADERS["Cache-Control"] == "no-cache"
 
 
@@ -167,7 +167,19 @@ def test_per_platform_process_rules_are_validated():
 
 
 def test_local_files_are_not_cache_busted():
-    assert policy.cache_busted("file:///tmp/policy.json", 5) == "file:///tmp/policy.json"
+    assert policy.cache_busted("file:///tmp/policy.json", "5") == "file:///tmp/policy.json"
+
+
+def test_nothing_expires_while_the_time_is_unknown():
+    assert not policy.is_expired({"expires_at": "2000-01-01T00:00:00+00:00"}, None)
+    assert policy.is_expired({"expires_at": "2000-01-01T00:00:00+00:00"}, NOW)
+
+
+def test_when_time_unknown_is_validated():
+    bad = json.loads(json.dumps(DEFAULT_POLICY))
+    bad["schedule"]["when_time_unknown"] = "maybe"
+    with pytest.raises(PolicyError):
+        validate(bad)
 
 
 

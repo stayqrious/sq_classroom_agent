@@ -19,6 +19,7 @@ PUBLIC_KEY_HEX = os.environ.get("SQ_CLASSROOM_PUBLIC_KEY", "")
 
 
 REFRESH_SECONDS = 600  # how often to re-fetch the policy
+UNKNOWN_TIME_REFRESH_SECONDS = 30  # how often to try while the time is unknown
 ACTIVE_TICK_SECONDS = 2  # enforcement interval during class hours
 IDLE_TICK_MAX_SECONDS = 30  # longest sleep outside class hours
 HTTP_TIMEOUT_SECONDS = 10

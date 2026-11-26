@@ -94,6 +94,21 @@ with `RestrictSigninToPattern` would allow only `@stayq.edu.in` profiles, but Ch
 **delete** a profile whose account doesn't match, so they are not used. During class, guest
 mode and adding new profiles are turned off; existing profiles are untouched.
 
+## Time: the laptop's clock is never used
+
+Class hours are worked out from the policy server's time, not the laptop's clock, so changing
+the clock (even with the internet off) changes nothing:
+
+- Every download of `policy.json` includes Cloudflare's current time (the `Date` header).
+- Between downloads the agent counts forward with the system's uptime counter, which the clock
+  setting can't change and which keeps counting during sleep.
+- It saves that reference (`trusted_time.json` in the data folder), so a restarted agent
+  carries on. A reboot resets the counter, so then the time is unknown until the server answers.
+- While the time is unknown, `schedule.when_time_unknown` decides: `"restrict"` (default)
+  applies class rules, `"allow"` doesn't. The agent tries the server every 30 seconds meanwhile.
+
+`sq-classroom status` shows `time` and `time_source`.
+
 ## Apps on Windows: only the allowlist runs
 
 During class, Windows closes every program the student starts unless its name is in
@@ -251,6 +266,7 @@ pip install -e '.[dev]' && pytest
   Verify it with `chrome://policy`.
 - **Automation tools stop working during class:** `DeveloperToolsAvailability: 2` also turns
   off Chrome's remote-debugging interface, so tools like Playwright can't drive Chrome then.
-- **The schedule uses the server's clock:** class hours are worked out from the time in the
-  policy download's response, so changing the laptop's clock doesn't help. With no connection at all,
-  the laptop's own clock is used.
+- **After a reboot with no internet, the time is unknown:** the agent keeps time from the policy
+  server's clock and the system's uptime counter, never the laptop's clock (see "Time" above).
+  Rebooting resets the counter, so until the server is reachable class rules apply
+  (`when_time_unknown: "restrict"`), even outside class hours.

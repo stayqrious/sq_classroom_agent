@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 from sq_classroom import config
 from sq_classroom.agent import Agent
 from sq_classroom.default_policy import DEFAULT_POLICY
-from sq_classroom.policy import Clock
+from sq_classroom.trusted_time import Clock
 from sq_classroom.processes import should_close
 
 
@@ -53,7 +53,7 @@ class FakeStore:
 def make_agent(local_time):
     moment = local_time.replace(tzinfo=ZoneInfo("Asia/Kolkata")).timestamp()
     chrome, store, enforced = FakeChrome(), FakeStore(), []
-    clock = Clock(time_fn=lambda: moment)
+    clock = Clock.fixed(dt.datetime.fromtimestamp(moment, dt.timezone.utc))
     agent = Agent(store, chrome, clock, enforce_processes=lambda cfg: enforced.append(cfg) or [], monotonic=lambda: 0)
     return agent, chrome, store, enforced
 
@@ -80,6 +80,18 @@ def test_policy_is_refreshed_only_when_due():
     agent.tick()
     agent.tick()
     assert store.loads == 1
+
+
+def test_unknown_time_applies_class_rules_and_keeps_asking_the_server():
+    chrome, store, enforced = FakeChrome(), FakeStore(), []
+    clock = Clock(counter=lambda: 0.0, boot=lambda: "")  # rebooted with no internet
+    now = [0.0]
+    agent = Agent(store, chrome, clock, enforce_processes=lambda cfg: enforced.append(cfg) or [], monotonic=lambda: now[0])
+    assert agent.tick() == config.ACTIVE_TICK_SECONDS
+    assert chrome.applied == DEFAULT_POLICY["chrome"] and enforced
+    now[0] = config.UNKNOWN_TIME_REFRESH_SECONDS
+    agent.tick()
+    assert store.loads == 2  # retried after 30 s, not 10 min
 
 
 class FakeProc:

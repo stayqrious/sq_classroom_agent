@@ -13,6 +13,14 @@ def _windows_on(schedule: dict, day: dt.date):
             yield dt.time.fromisoformat(window["start"]), dt.time.fromisoformat(window["end"])
 
 
+def active_now(schedule: dict, now_utc: dt.datetime | None) -> bool:
+    """Whether class rules apply. With the time unknown (None), the policy decides:
+    ``when_time_unknown`` is "restrict" (the default) or "allow"."""
+    if now_utc is None:
+        return schedule.get("when_time_unknown", "restrict") == "restrict"
+    return is_active(schedule, now_utc)
+
+
 def is_active(schedule: dict, now_utc: dt.datetime) -> bool:
     """True when ``now_utc`` falls inside a class window."""
     local = now_utc.astimezone(ZoneInfo(schedule["timezone"]))
@@ -53,7 +61,7 @@ def describe(schedule: dict, now_utc: dt.datetime | None = None) -> str:
     """Class hours for people, e.g. "Mon-Fri 09:30-14:30 IST"."""
     if not schedule["windows"]:
         return "no class hours set"
-    now_utc = now_utc or dt.datetime.now(dt.timezone.utc)
-    zone = now_utc.astimezone(ZoneInfo(schedule["timezone"])).tzname()
+    moment = now_utc or dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc)  # only for the zone's abbreviation
+    zone = moment.astimezone(ZoneInfo(schedule["timezone"])).tzname()
     hours = "; ".join(f"{_days_text(w['days'])} {w['start']}-{w['end']}" for w in schedule["windows"])
     return f"{hours} {zone}"

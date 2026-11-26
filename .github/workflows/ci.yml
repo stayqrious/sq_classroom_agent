@@ -106,6 +106,12 @@ jobs:
           if (-not $ping.HasExited) { throw "the agent did not close ping.exe" }
           if (-not (Test-Path "$chrome\URLBlocklist")) { throw "Chrome policy not applied" }
 
+          # The agent's time comes from the server and this boot's uptime counter: the boot ID must be readable.
+          & "$dir\sq-classroom.exe" status | Select-String '"time'
+          $boot = (Get-Content "$env:ProgramData\StayQrious\Classroom\trusted_time.json" | ConvertFrom-Json).boot
+          if (-not $boot) { throw "could not read the Windows boot ID" }
+          Write-Host "Boot ID: $boot"
+
           # End the agent as Task Manager would; the task's every-minute trigger must start it again.
           $old = @(Get-Process sq-classroom -ErrorAction SilentlyContinue).Id
           if (-not $old) { throw "the agent is not running" }
@@ -173,6 +179,15 @@ jobs:
           done
           [ "$new" != 0 ] && [ "$new" != "$old" ]
           echo "The agent was running again (pid $old -> $new)"
+          # Move the clock 3 hours ahead with the policy server unreachable: the agent's time must not move.
+          sudo /opt/sq-classroom/sq-classroom status | grep '"time'
+          real=$(date +%s)
+          sudo date -s "@$((real + 3 * 3600))" > /dev/null
+          agent=$(sudo /opt/sq-classroom/sq-classroom status --policy-url file:///nonexistent \
+            | python -c "import json, sys, datetime as d; print(int(d.datetime.fromisoformat(json.load(sys.stdin)['time']).timestamp()))")
+          sudo date -s "@$((real + 2))" > /dev/null
+          echo "agent's time minus real time: $((agent - real)) s (the clock had been moved 3 hours ahead)"
+          [ $((agent - real)) -gt -60 ] && [ $((agent - real)) -lt 60 ]
           sudo /opt/sq-classroom/sq-classroom uninstall
           test ! -e /opt/sq-classroom
           test ! -e /etc/systemd/system/sq-classroom.service
@@ -214,6 +229,8 @@ jobs:
           for i in $(seq 60); do new=$(agent_pid); [ -n "$new" ] && [ "$new" != "$old" ] && break; sleep 1; done
           [ -n "$new" ] && [ "$new" != "$old" ]
           echo "The agent was running again (pid $old -> $new)"
+          sudo /Library/StayQrious/Classroom/sq-classroom status | grep '"time'
+          grep -q '"boot": "[^"]' "/Library/Application Support/StayQrious/Classroom/trusted_time.json"
           sudo /Library/StayQrious/Classroom/sq-classroom uninstall
           test ! -e /Library/StayQrious
           test ! -e /Library/LaunchDaemons/com.stayqrious.classroom.plist

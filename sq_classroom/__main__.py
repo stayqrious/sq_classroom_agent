@@ -19,7 +19,8 @@ import sys
 from . import __version__, config, installer, processes, schedule
 from .agent import Agent
 from .chrome_policy import backend_for_platform
-from .policy import Clock, PolicyStore, http_fetcher
+from .policy import PolicyStore, http_fetcher
+from .trusted_time import Clock
 
 COMMANDS = ["run", "status", "cleanup", "install", "uninstall"]
 
@@ -103,7 +104,7 @@ def main(argv=None) -> int:
     if args.command in ("install", "uninstall"):
         return _install_or_uninstall(args)
 
-    clock = Clock()
+    clock = Clock(config.data_dir() / "trusted_time.json")
     chrome = backend_for_platform(config.data_dir())
 
     store = _store(clock)
@@ -115,12 +116,14 @@ def main(argv=None) -> int:
     if args.command == "status":
         policy, source = store.load()
         now = clock.now()
-        until = schedule.seconds_until_change(policy["schedule"], now)
+        until = schedule.seconds_until_change(policy["schedule"], now) if now else None
         print(json.dumps({
             "source": source,
             "version": policy["version"],
+            "time": now.isoformat(timespec="seconds") if now else None,
+            "time_source": "policy server" if now else "unknown (no server time since the last boot)",
             "class_hours": schedule.describe(policy["schedule"], now),
-            "class_hours_active": schedule.is_active(policy["schedule"], now),
+            "class_hours_active": schedule.active_now(policy["schedule"], now),
             "seconds_until_change": until,
             "schedule": policy["schedule"],
             "would_close_in_class": processes.would_close(policy["processes"]),

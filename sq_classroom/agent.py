@@ -6,7 +6,8 @@ from collections.abc import Callable
 
 from . import config, processes, schedule
 from .chrome_policy import ChromePolicyBackend
-from .policy import Clock, PolicyStore
+from .policy import PolicyStore
+from .trusted_time import Clock
 
 log = logging.getLogger(__name__)
 
@@ -29,9 +30,12 @@ class Agent:
         self.source = ""
         self._last_refresh = float("-inf")
         self._was_active: bool | None = None
+        self._time_unknown = False
 
     def refresh_if_due(self) -> None:
-        if self.monotonic() - self._last_refresh < config.REFRESH_SECONDS:
+        # While the time is unknown, keep trying the server: its reply carries the time.
+        interval = config.REFRESH_SECONDS if self.clock.now() is not None else config.UNKNOWN_TIME_REFRESH_SECONDS
+        if self.monotonic() - self._last_refresh < interval:
             return
         policy, source = self.store.load()
         if self.policy is None or policy["version"] != self.policy["version"] or source != self.source:
@@ -43,7 +47,14 @@ class Agent:
         """Run one cycle and return how long to sleep before the next."""
         self.refresh_if_due()
         now = self.clock.now()
-        active = schedule.is_active(self.policy["schedule"], now)
+        if (now is None) != self._time_unknown:
+            self._time_unknown = now is None
+            if now is None:
+                rules = "apply" if schedule.active_now(self.policy["schedule"], None) else "don't apply"
+                log.info("time unknown until the policy server can be reached; class rules %s", rules)
+            else:
+                log.info("time from the policy server: %s", now.isoformat(timespec="seconds"))
+        active = schedule.active_now(self.policy["schedule"], now)
         if active != self._was_active:
             log.info("class hours %s", "started" if active else "not active")
             self._was_active = active
@@ -58,6 +69,8 @@ class Agent:
 
         if self.chrome.clear(self.policy["chrome"]):
             log.info("Chrome policy removed")
+        if now is None:
+            return config.IDLE_TICK_MAX_SECONDS
         until = schedule.seconds_until_change(self.policy["schedule"], now)
         return max(1.0, min(config.IDLE_TICK_MAX_SECONDS, until if until is not None else config.IDLE_TICK_MAX_SECONDS))
 

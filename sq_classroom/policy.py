@@ -19,11 +19,10 @@ served again) is rejected, and so is any policy past its ``expires_at``.
 import base64
 import binascii
 import datetime as dt
-import email.utils
 import json
 import logging
 import os
-import time
+import secrets
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
@@ -32,6 +31,7 @@ from nacl.exceptions import BadSignatureError
 from nacl.signing import VerifyKey
 
 from .default_policy import DEFAULT_POLICY
+from .trusted_time import Clock
 
 log = logging.getLogger(__name__)
 
@@ -69,6 +69,8 @@ def validate(policy) -> dict:
     _require(_is_str_list(schedule.get("skip_dates", [])), "schedule.skip_dates must be a list of dates")
     windows = schedule.get("windows")
     _require(isinstance(windows, list), "schedule.windows must be a list")
+    _require(schedule.get("when_time_unknown", "restrict") in ("restrict", "allow"),
+             "schedule.when_time_unknown must be restrict or allow")
     for window in windows:
         _require(isinstance(window, dict), "each window must be an object")
         days = window.get("days")
@@ -131,29 +133,10 @@ def parse_policy(document, public_key_hex: str) -> dict:
     return validate(document)
 
 
-def is_expired(policy: dict, now: dt.datetime) -> bool:
+def is_expired(policy: dict, now: dt.datetime | None) -> bool:
+    """True once ``expires_at`` has passed. While the time is unknown (None), nothing expires."""
     expires = policy.get("expires_at")
-    return expires is not None and dt.datetime.fromisoformat(expires) <= now
-
-
-class Clock:
-    """UTC clock corrected by the server's Date header, so changing the device clock has no effect."""
-
-    def __init__(self, time_fn: Callable[[], float] = time.time):
-        self._time = time_fn
-        self.offset = 0.0
-
-    def now(self) -> dt.datetime:
-        return dt.datetime.fromtimestamp(self._time() + self.offset, dt.timezone.utc)
-
-    def sync(self, http_date: str | None) -> None:
-        if not http_date:
-            return
-        try:
-            server = email.utils.parsedate_to_datetime(http_date).timestamp()
-        except (TypeError, ValueError):
-            return
-        self.offset = server - self._time()
+    return expires is not None and now is not None and dt.datetime.fromisoformat(expires) <= now
 
 
 Fetcher = Callable[[], tuple[bytes, str | None]]
@@ -166,16 +149,16 @@ NO_CACHE_HEADERS = {
 }
 
 
-def cache_busted(url: str, now: float) -> str:
+def cache_busted(url: str, token: str) -> str:
     """Add a changing query parameter, so even a proxy that ignores the headers misses its cache."""
     if not url.startswith(("https://", "http://")):
         return url  # a local file (tests) has no cache, and a query would break its path
-    return f"{url}{'&' if '?' in url else '?'}t={int(now)}"
+    return f"{url}{'&' if '?' in url else '?'}t={token}"
 
 
 def http_fetcher(url: str, timeout: float) -> Fetcher:
     def fetch() -> tuple[bytes, str | None]:
-        request = urllib.request.Request(cache_busted(url, time.time()), headers=NO_CACHE_HEADERS)
+        request = urllib.request.Request(cache_busted(url, secrets.token_hex(6)), headers=NO_CACHE_HEADERS)
         with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 (fixed https URL)
             return response.read(), response.headers.get("Date")
 

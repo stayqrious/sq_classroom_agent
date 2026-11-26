@@ -153,6 +153,10 @@ DEFAULT_POLICY = {
         "timezone": "Asia/Kolkata",
         "windows": [{"days": [1, 2, 3, 4, 5], "start": "09:30", "end": "16:30"}],
         "skip_dates": [],
+        # The agent never uses the device's clock. After a reboot with no internet it can't know
+        # the time until the policy server answers: "restrict" applies class rules meanwhile,
+        # "allow" doesn't.
+        "when_time_unknown": "restrict",
     },
     "chrome": _chrome,
     "processes": {

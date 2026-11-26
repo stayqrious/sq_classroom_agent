@@ -16,6 +16,8 @@ policy["schedule"] = {
     "timezone": "UTC",
     "windows": [] if no_class else [{"days": [1, 2, 3, 4, 5, 6, 7], "start": "00:00", "end": "23:59"}],
     "skip_dates": [],
+    # A local file carries no time, so in CI the agent's time is unknown: follow the schedule's intent.
+    "when_time_unknown": "allow" if no_class else "restrict",
 }
 policy["processes"] = {"mode": "blocklist", "allow": [], "block": [name]}
 Path(out).write_text(json.dumps(policy))
