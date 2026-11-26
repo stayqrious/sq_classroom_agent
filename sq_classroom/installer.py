@@ -85,7 +85,12 @@ def service_arguments() -> list[str]:
 
 
 def windows_task_xml(exe: Path) -> str:
-    """Task Scheduler definition: SYSTEM, at boot, never times out, restarts every minute on failure."""
+    """Task Scheduler definition: SYSTEM, at boot, never times out, and started again if it stops.
+
+    "Restart on failure" only covers a failed start, not a process ended from Task Manager, so a
+    second trigger fires every minute. Only one copy may run (IgnoreNew), so while the agent is
+    running that trigger does nothing; after it is killed, the next one starts it again.
+    """
     return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
@@ -93,6 +98,11 @@ def windows_task_xml(exe: Path) -> str:
   </RegistrationInfo>
   <Triggers>
     <BootTrigger><Enabled>true</Enabled></BootTrigger>
+    <TimeTrigger>
+      <StartBoundary>2020-01-01T00:00:00</StartBoundary>
+      <Repetition><Interval>PT1M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition>
+      <Enabled>true</Enabled>
+    </TimeTrigger>
   </Triggers>
   <Principals>
     <Principal id="Author">
@@ -149,6 +159,7 @@ def linux_unit(exe: Path) -> str:
 Description=StayQrious classroom agent
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 ExecStart={" ".join(shlex.quote(a).replace("%", "%%") for a in [str(exe), *service_arguments()])}
@@ -225,7 +236,9 @@ def _remove_install_dir() -> None:
 
 
 def _windows_install() -> None:
+    # Remove the old task first: its every-minute trigger could start the old copy mid-upgrade.
     _run(["schtasks", "/End", "/TN", TASK_NAME], check=False)
+    _run(["schtasks", "/Delete", "/TN", TASK_NAME, "/F"], check=False)
     _stop_running_copies()
     exe = _copy_self()
     try:  # drop the "downloaded from the internet" mark so SmartScreen leaves the copy alone

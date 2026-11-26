@@ -204,8 +204,8 @@ rights once, because the agent runs as SYSTEM or root (it has to, to write machi
 **Windows:** double-click `sq-classroom.exe`. It asks "Install StayQrious Classroom on this
 PC?", then shows the Windows admin prompt (UAC), and confirms when it's done. It:
 - copies itself to `C:\Program Files\StayQrious\Classroom\`, which only administrators can change;
-- registers a SYSTEM scheduled task, "StayQrious Classroom Agent", that starts at boot and
-  restarts after a minute if it stops, and starts it;
+- registers a SYSTEM scheduled task, "StayQrious Classroom Agent", that starts at boot, and
+  starts it;
 - adds **StayQrious Classroom** to Settings → Apps → Installed apps, where it is uninstalled
   like any other program.
 
@@ -215,7 +215,19 @@ result in a dialog box.
 
 **macOS / Linux:** `sudo ./sq-classroom install` and `sudo sq-classroom uninstall`. These set
 up a LaunchDaemon in `/Library` (macOS) or a systemd service in `/opt` (Linux), started at
-boot and restarted if it stops.
+boot.
+
+**If the agent is killed** (Task Manager's End task, Activity Monitor's Force Quit, `kill`), it
+starts again by itself:
+
+| OS | How | Back within |
+|---|---|---|
+| Windows | The scheduled task also fires every minute; it runs only one copy at a time, so this does nothing while the agent runs and starts it again once it has been ended | 1 minute |
+| macOS | launchd `KeepAlive` | about 10 seconds |
+| Linux | systemd `Restart=always`, with no limit on restarts | 5 seconds |
+
+A student without admin rights can't end it anyway: it runs as SYSTEM or root, and Task
+Manager or Activity Monitor refuse. CI kills the agent on all three and checks it comes back.
 
 Running `install` again over an existing install upgrades it in place. `uninstall` stops the
 agent, removes the Chrome policy it wrote and deletes its files.

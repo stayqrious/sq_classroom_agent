@@ -15,6 +15,10 @@ def test_windows_task_runs_as_system_at_boot_and_restarts():
     root = ET.fromstring(xml.replace('encoding="UTF-16"', ""))  # ElementTree wants str without encoding
     assert root.find("t:Principals/t:Principal/t:UserId", TASK_NS).text == "S-1-5-18"  # SYSTEM
     assert root.find("t:Triggers/t:BootTrigger", TASK_NS) is not None
+    # Started again within a minute if killed: a repeating trigger, and only one copy at a time.
+    assert root.find("t:Triggers/t:TimeTrigger/t:Repetition/t:Interval", TASK_NS).text == "PT1M"
+    assert root.find("t:Triggers/t:TimeTrigger/t:Repetition/t:Duration", TASK_NS) is None  # forever
+    assert root.find("t:Settings/t:MultipleInstancesPolicy", TASK_NS).text == "IgnoreNew"
     assert root.find("t:Settings/t:ExecutionTimeLimit", TASK_NS).text == "PT0S"
     assert root.find("t:Settings/t:RestartOnFailure/t:Count", TASK_NS).text == "999"
     exec_ = root.find("t:Actions/t:Exec", TASK_NS)
@@ -32,6 +36,7 @@ def test_linux_unit_restarts_always():
     unit = installer.linux_unit(Path("/opt/sq-classroom/sq-classroom"))
     assert "ExecStart=/opt/sq-classroom/sq-classroom run" in unit
     assert "Restart=always" in unit and "User=root" in unit
+    assert "StartLimitIntervalSec=0" in unit  # never give up restarting
 
 
 def test_install_refuses_outside_the_built_executable(monkeypatch):

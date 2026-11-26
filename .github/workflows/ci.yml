@@ -106,6 +106,19 @@ jobs:
           if (-not $ping.HasExited) { throw "the agent did not close ping.exe" }
           if (-not (Test-Path "$chrome\URLBlocklist")) { throw "Chrome policy not applied" }
 
+          # End the agent as Task Manager would; the task's every-minute trigger must start it again.
+          $old = @(Get-Process sq-classroom -ErrorAction SilentlyContinue).Id
+          if (-not $old) { throw "the agent is not running" }
+          taskkill /F /T /IM sq-classroom.exe
+          if ($LASTEXITCODE -ne 0) { throw "could not end the agent" }
+          $back = $null
+          for ($i = 0; $i -lt 150 -and -not $back; $i++) {
+            Start-Sleep 1
+            $back = Get-Process sq-classroom -ErrorAction SilentlyContinue | Where-Object { $old -notcontains $_.Id }
+          }
+          if (-not $back) { throw "the agent did not start again after being ended" }
+          Write-Host "The agent was running again $i seconds after being ended"
+
           # Uninstall from the installed copy, as Settings > Apps does (the exe deletes itself).
           & "$dir\sq-classroom.exe" uninstall
           if ($LASTEXITCODE -ne 0) { throw "uninstall failed" }
@@ -136,6 +149,15 @@ jobs:
           sudo cat /var/lib/sq-classroom/agent.log
           if kill -0 $pid 2>/dev/null; then echo "the agent did not close sqcitarget"; exit 1; fi
           sudo test -f /etc/opt/chrome/policies/managed/sq_classroom.json
+          # Kill the agent; systemd must start it again.
+          old=$(systemctl show -p MainPID --value sq-classroom.service)
+          sudo systemctl kill -s KILL sq-classroom.service
+          for i in $(seq 60); do
+            new=$(systemctl show -p MainPID --value sq-classroom.service)
+            [ "$new" != 0 ] && [ "$new" != "$old" ] && break; sleep 1
+          done
+          [ "$new" != 0 ] && [ "$new" != "$old" ]
+          echo "The agent was running again (pid $old -> $new)"
           sudo /opt/sq-classroom/sq-classroom uninstall
           test ! -e /opt/sq-classroom
           test ! -e /etc/systemd/system/sq-classroom.service
@@ -170,6 +192,13 @@ jobs:
           for i in $(seq 60); do kill -0 $pid 2>/dev/null || break; sleep 1; done
           sudo cat "$log"
           if kill -0 $pid 2>/dev/null; then echo "the agent did not close sqcitarget"; exit 1; fi
+          # Kill the agent; launchd must start it again.
+          agent_pid() { sudo launchctl print system/com.stayqrious.classroom | awk '$1 == "pid" {print $3; exit}'; }
+          old=$(agent_pid)
+          sudo launchctl kill SIGKILL system/com.stayqrious.classroom
+          for i in $(seq 60); do new=$(agent_pid); [ -n "$new" ] && [ "$new" != "$old" ] && break; sleep 1; done
+          [ -n "$new" ] && [ "$new" != "$old" ]
+          echo "The agent was running again (pid $old -> $new)"
           sudo /Library/StayQrious/Classroom/sq-classroom uninstall
           test ! -e /Library/StayQrious
           test ! -e /Library/LaunchDaemons/com.stayqrious.classroom.plist
