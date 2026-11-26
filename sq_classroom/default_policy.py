@@ -138,13 +138,9 @@ _chrome = {
     "NewTabPageLocation": "https://stayqrious.com",
     "IncognitoModeAvailability": 1,  # incognito disabled
     "BrowserGuestModeEnabled": False,
-    # Only StayQrious accounts: Chrome asks for a sign-in before it opens (Windows and macOS;
-    # applies after Chrome restarts), accepts only @stayq.edu.in, and locks profiles signed in
-    # with any other account. Adding a profile stays possible so a student whose only profile
-    # is personal can create the school one; every new profile must sign in the same way.
-    "BrowserSignin": 2,
-    "RestrictSigninToPattern": ".*@stayq\\.edu\\.in$",
-    "BrowserAddPersonEnabled": True,
+    # Profiles are left alone: no forced sign-in or account pattern, because Chrome can delete
+    # a profile whose account stops matching. New profiles can't be added during class.
+    "BrowserAddPersonEnabled": False,
     "DeveloperToolsAvailability": 2,  # developer tools disabled
     "ExtensionInstallBlocklist": ["*"],
     "DownloadRestrictions": 3,  # block all downloads

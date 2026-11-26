@@ -1,5 +1,5 @@
 {
-  "version": 5,
+  "version": 6,
   "expires_at": null,
   "schedule": {
     "timezone": "Asia/Kolkata",
@@ -144,9 +144,7 @@
     "NewTabPageLocation": "https://stayqrious.com",
     "IncognitoModeAvailability": 1,
     "BrowserGuestModeEnabled": false,
-    "BrowserSignin": 2,
-    "RestrictSigninToPattern": ".*@stayq\\.edu\\.in$",
-    "BrowserAddPersonEnabled": true,
+    "BrowserAddPersonEnabled": false,
     "DeveloperToolsAvailability": 2,
     "ExtensionInstallBlocklist": [
       "*"
