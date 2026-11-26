@@ -106,12 +106,12 @@ def main(argv=None) -> int:
     clock = Clock()
     chrome = backend_for_platform(config.data_dir())
 
+    store = _store(clock)
     if args.command == "cleanup":
-        chrome.clear()
+        chrome.clear(store.load()[0]["chrome"])
         print("Chrome policy removed")
         return 0
 
-    store = _store(clock)
     if args.command == "status":
         policy, source = store.load()
         now = clock.now()

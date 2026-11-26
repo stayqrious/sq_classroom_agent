@@ -34,7 +34,7 @@ class FakeChrome:
         self.applied = policies
         return changed
 
-    def clear(self):
+    def clear(self, policies=None):
         self.cleared += 1
         had = self.applied is not None
         self.applied = None

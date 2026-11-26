@@ -73,6 +73,23 @@ def test_owned_keys_backend_leaves_other_policies_alone(tmp_path):
     assert backend.clear() is False
 
 
+def test_clear_finds_settings_the_state_file_lost(tmp_path):
+    # The agent stopped mid-class and a reinstall reset its data folder: no record survives.
+    store = FakeStore({**POLICIES, "HomepageLocation": "https://example.com", "BrowserGuestModeEnabled": False})
+    backend = OwnedKeysBackend(store, tmp_path / "owned.json")
+    assert backend.clear() is False  # without the policy it can't tell
+    assert backend.clear(POLICIES) is True
+    assert store.data == {"HomepageLocation": "https://example.com"}
+
+
+def test_clear_leaves_someone_elses_matching_values(tmp_path):
+    # Another allowlist means these settings are someone else's, even where values coincide.
+    store = FakeStore({"URLAllowlist": ["example.com"], "URLBlocklist": ["*"], "BrowserGuestModeEnabled": False})
+    backend = OwnedKeysBackend(store, tmp_path / "owned.json")
+    assert backend.clear(POLICIES) is False
+    assert store.data == {"URLAllowlist": ["example.com"], "URLBlocklist": ["*"], "BrowserGuestModeEnabled": False}
+
+
 def test_mac_store_round_trip(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(chrome_policy.subprocess, "run", lambda *a, **k: calls.append(a))

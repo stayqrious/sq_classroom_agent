@@ -30,8 +30,12 @@ class ChromePolicyBackend(Protocol):
     def apply(self, policies: dict) -> bool:
         """Make the machine's policy match ``policies``. Returns True if anything changed."""
 
-    def clear(self) -> bool:
-        """Remove everything this agent wrote. Returns True if anything changed."""
+    def clear(self, policies: dict | None = None) -> bool:
+        """Remove everything this agent wrote. Returns True if anything changed.
+
+        ``policies`` (the current policy) lets a backend also find settings it wrote but lost
+        track of.
+        """
 
 
 # --- Linux: one JSON file per directory, owned entirely by the agent ----------------------------
@@ -63,7 +67,7 @@ class LinuxJsonBackend:
             changed = True
         return changed
 
-    def clear(self) -> bool:
+    def clear(self, policies: dict | None = None) -> bool:
         changed = False
         for directory in self.dirs:
             try:
@@ -139,14 +143,28 @@ class OwnedKeysBackend:
         self._save_owned(policies)
         return changed
 
-    def clear(self) -> bool:
-        owned = self._owned()
+    def clear(self, policies: dict | None = None) -> bool:
+        owned = self._owned() | self._left_behind(policies or {})
         for name in owned:
             self.store.delete(name)
         if owned:
             self.store.flush()
         self._save_owned(())
         return bool(owned)
+
+    def _left_behind(self, policies: dict) -> set[str]:
+        """Settings from ``policies`` that are in the store although the state file lost them.
+
+        This happens when the agent stopped during class (so it never cleared) and a reinstall
+        then reset its data folder. The website allowlist is the signature: if the store holds
+        exactly this policy's URLAllowlist, the agent wrote it, and so every setting that holds
+        exactly this policy's value is the agent's too. Anyone else's settings differ.
+        """
+        if "URLAllowlist" not in policies:
+            return set()
+        if self.store.get("URLAllowlist") != self.store.normalize(policies["URLAllowlist"]):
+            return set()
+        return {name for name, value in policies.items() if self.store.get(name) == self.store.normalize(value)}
 
 
 class WindowsRegistryStore:

@@ -119,6 +119,21 @@ jobs:
           if (-not $back) { throw "the agent did not start again after being ended" }
           Write-Host "The agent was running again $i seconds after being ended"
 
+          # An agent that stopped mid-class, then a reinstall after class: the record of what it
+          # wrote is gone, and the Chrome policy must still be removed.
+          schtasks /Change /TN $task /DISABLE | Out-Null
+          schtasks /End /TN $task | Out-Null
+          Start-Sleep 3
+          taskkill /F /IM sq-classroom.exe 2>$null
+          Remove-Item "$env:ProgramData\StayQrious\Classroom\chrome_policy_owned.json"
+          if (-not (Test-Path "$chrome\URLBlocklist")) { throw "test setup: Chrome policy should still be there" }
+          python tools/ci_policy.py $policy ping.exe --no-class
+          ./StayQrious-Classroom-Setup.exe install --policy-url "file:///$($policy -replace '\\', '/')"
+          if ($LASTEXITCODE -ne 0) { throw "reinstall failed" }
+          for ($i = 0; $i -lt 30 -and (Test-Path "$chrome\URLBlocklist"); $i++) { Start-Sleep 1 }
+          if (Test-Path "$chrome\URLBlocklist") { throw "Chrome policy left behind after reinstalling outside class hours" }
+          Write-Host "Leftover Chrome policy removed after reinstalling outside class hours"
+
           # Uninstall from the installed copy, as Settings > Apps does (the exe deletes itself).
           & "$dir\sq-classroom.exe" uninstall
           if ($LASTEXITCODE -ne 0) { throw "uninstall failed" }

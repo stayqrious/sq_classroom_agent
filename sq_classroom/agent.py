@@ -56,7 +56,7 @@ class Agent:
                 log.info("closed: %s", ", ".join(closed))
             return config.ACTIVE_TICK_SECONDS
 
-        if self.chrome.clear():
+        if self.chrome.clear(self.policy["chrome"]):
             log.info("Chrome policy removed")
         until = schedule.seconds_until_change(self.policy["schedule"], now)
         return max(1.0, min(config.IDLE_TICK_MAX_SECONDS, until if until is not None else config.IDLE_TICK_MAX_SECONDS))

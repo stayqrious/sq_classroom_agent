@@ -235,6 +235,26 @@ def _remove_install_dir() -> None:
 # --- Windows -----------------------------------------------------------------------------------
 
 
+def _clear_chrome_policy() -> None:
+    """Remove the Chrome policy the agent wrote, including any it lost track of.
+
+    Uses the cached policy and the built-in one to recognise leftovers (see
+    OwnedKeysBackend._left_behind), so an agent that stopped mid-class leaves nothing behind.
+    """
+    from .default_policy import DEFAULT_POLICY  # noqa: PLC0415
+    from .policy import parse_policy  # noqa: PLC0415
+
+    known = [DEFAULT_POLICY["chrome"]]
+    try:
+        cached = json.loads((config.data_dir() / "policy.envelope.json").read_text())
+        known.insert(0, parse_policy(cached, config.PUBLIC_KEY_HEX)["chrome"])
+    except (OSError, ValueError):
+        pass
+    backend = backend_for_platform(config.data_dir())
+    for chrome in known:
+        backend.clear(chrome)
+
+
 def _windows_install() -> None:
     # Remove the old task first: its every-minute trigger could start the old copy mid-upgrade.
     _run(["schtasks", "/End", "/TN", TASK_NAME], check=False)
@@ -248,6 +268,7 @@ def _windows_install() -> None:
     # Only Administrators and SYSTEM may change the install and data folders; Users may read.
     # (ProgramData otherwise lets standard users create files, e.g. a cached policy they own.)
     data = config.data_dir()
+    _clear_chrome_policy()  # before the data folder (and its record of what was written) goes
     shutil.rmtree(data, ignore_errors=True)  # start clean so no user-owned file survives
     data.mkdir(parents=True, exist_ok=True)
     for folder in (exe.parent, data):
@@ -290,7 +311,7 @@ def _windows_uninstall() -> None:
     _run(["schtasks", "/End", "/TN", TASK_NAME], check=False)
     _run(["schtasks", "/Delete", "/TN", TASK_NAME, "/F"], check=False)
     _stop_running_copies()
-    backend_for_platform(config.data_dir()).clear()
+    _clear_chrome_policy()
     try:
         winreg.DeleteKeyEx(winreg.HKEY_LOCAL_MACHINE, UNINSTALL_KEY, winreg.KEY_WOW64_64KEY, 0)
     except FileNotFoundError:
@@ -345,7 +366,7 @@ def _mac_install() -> None:
 def _mac_uninstall() -> None:
     _run(["launchctl", "bootout", f"system/{MAC_LABEL}"], check=False)
     _stop_running_copies()
-    backend_for_platform(config.data_dir()).clear()
+    _clear_chrome_policy()
     MAC_PLIST.unlink(missing_ok=True)
     shutil.rmtree(config.data_dir(), ignore_errors=True)
     _remove_install_dir()
@@ -364,7 +385,7 @@ def _linux_install() -> None:
 def _linux_uninstall() -> None:
     _run(["systemctl", "disable", "--now", "sq-classroom.service"], check=False)
     _stop_running_copies()
-    backend_for_platform(config.data_dir()).clear()
+    _clear_chrome_policy()
     LINUX_UNIT.unlink(missing_ok=True)
     _run(["systemctl", "daemon-reload"], check=False)
     shutil.rmtree(config.data_dir(), ignore_errors=True)
