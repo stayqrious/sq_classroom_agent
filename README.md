@@ -10,7 +10,7 @@ A small Python service for student laptops. During class hours it:
   browsers, games, chat apps);
 - **removes everything again** when class hours end.
 
-Class hours come from the `schedule` in the policy file (now **Mon-Fri 09:30-14:30 IST**).
+Class hours come from the `schedule` in the policy file (now **Mon-Fri 09:30-16:30 IST**).
 Nothing in the app has them built in except the offline default: the Windows installer reads
 them from the published file to show them, and `sq-classroom status` prints them.
 

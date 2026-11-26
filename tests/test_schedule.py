@@ -3,11 +3,15 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from sq_classroom.default_policy import DEFAULT_POLICY
 from sq_classroom.schedule import describe, is_active, seconds_until_change
 
 IST = ZoneInfo("Asia/Kolkata")
-SCHEDULE = DEFAULT_POLICY["schedule"]
+# A fixed schedule, so these tests don't change when the published class hours do.
+SCHEDULE = {
+    "timezone": "Asia/Kolkata",
+    "windows": [{"days": [1, 2, 3, 4, 5], "start": "09:30", "end": "14:30"}],
+    "skip_dates": [],
+}
 
 
 def ist(*args):

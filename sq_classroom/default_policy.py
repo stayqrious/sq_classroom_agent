@@ -155,7 +155,7 @@ DEFAULT_POLICY = {
     "expires_at": None,
     "schedule": {
         "timezone": "Asia/Kolkata",
-        "windows": [{"days": [1, 2, 3, 4, 5], "start": "09:30", "end": "14:30"}],
+        "windows": [{"days": [1, 2, 3, 4, 5], "start": "09:30", "end": "16:30"}],
         "skip_dates": [],
     },
     "chrome": _chrome,

@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "expires_at": null,
   "schedule": {
     "timezone": "Asia/Kolkata",
@@ -13,7 +13,7 @@
           5
         ],
         "start": "09:30",
-        "end": "14:30"
+        "end": "16:30"
       }
     ],
     "skip_dates": []

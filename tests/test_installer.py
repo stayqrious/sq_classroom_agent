@@ -94,7 +94,7 @@ def test_class_hours_come_from_the_published_policy(monkeypatch):
         return fetch
 
     monkeypatch.setattr(policy, "http_fetcher", offline)
-    assert installer.class_hours() == "Mon-Fri 09:30-14:30 IST"  # the built-in default
+    assert installer.class_hours() == "Mon-Fri 09:30-16:30 IST"  # the built-in default
 
 
 def test_a_policy_url_given_at_install_is_passed_to_the_service(monkeypatch):
