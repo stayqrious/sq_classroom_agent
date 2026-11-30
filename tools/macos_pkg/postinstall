@@ -1,6 +1,13 @@
 #!/bin/sh
-# Runs as root when the .pkg is installed, from the installer's temporary folder, where the
-# agent sits next to this script. The agent installs itself as it does from the command line.
+# Runs as root when the .pkg is installed, from the installer's temporary folder, where both
+# builds of the agent sit next to this script. It installs the one for this Mac's chip, which
+# then installs itself as it does from the command line.
 set -e
 here="$(cd "$(dirname "$0")" && pwd)"
-"$here/sq-classroom" install
+# hw.optional.arm64 is 1 on Apple Silicon, even when asked from a Rosetta (Intel) process.
+if [ "$(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null)" = "1" ]; then
+  chip=arm64
+else
+  chip=x86_64
+fi
+"$here/sq-classroom-$chip" install

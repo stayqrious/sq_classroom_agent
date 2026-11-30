@@ -27,8 +27,7 @@ Each release has one file per platform: no zip, nothing else to download.
 | Platform | File | Install |
 |---|---|---|
 | Windows | `StayQrious-Classroom-Setup.exe` | Double-click it, confirm, approve the admin prompt. |
-| macOS (Apple Silicon) | `StayQrious-Classroom-macOS.pkg` | Double-click it, follow the installer, enter an admin password. (`StayQrious-Classroom-macOS` is the same agent for Terminal: `sudo ./StayQrious-Classroom-macOS install`.) |
-| Linux | `StayQrious-Classroom-Linux` | `chmod +x StayQrious-Classroom-Linux && sudo ./StayQrious-Classroom-Linux install` |
+| macOS (Intel and Apple Silicon) | `StayQrious-Classroom-macOS.pkg` | Double-click it, follow the installer, enter an admin password. It installs the right build for the Mac. (`StayQrious-Classroom-macOS-AppleSilicon` and `StayQrious-Classroom-macOS-Intel` are the same agent for Terminal: `sudo ./<file> install`.) |
 
 Get them from the repository's **Releases** page. Builds of any branch are also on each CI
 run's page under **Artifacts**. On Windows, uninstall from Settings → Apps → Installed apps.
@@ -38,7 +37,10 @@ and macOS refuses to open the .pkg until you click **Open Anyway** in System Set
 
 The Mac .pkg is built by [`tools/build_macos_pkg.sh`](tools/build_macos_pkg.sh): it carries the
 agent and a post-install script that runs `sq-classroom install`, so it installs exactly as the
-command line does. It installs only on Apple Silicon Macs with macOS 11 or later.
+command line does. It carries an Apple Silicon and an Intel build and installs the one for the
+Mac's chip, on macOS 11 or later.
+
+No Linux build is published. The code still supports Linux (see Building) if one is needed.
 
 ```
 edit site/policy.json ─► merge to main ─► Cloudflare Pages ─► /policy.json ─► agent on each laptop (every minute)
@@ -178,9 +180,9 @@ tag it:
 git tag v0.1.0 && git push origin v0.1.0
 ```
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the tests, builds the three
-files, installs and uninstalls each one on a real Windows, macOS and Linux runner, and
-publishes a GitHub Release with the files and install instructions. It refuses to publish if
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the tests, builds the Windows
+setup file, both Mac builds and the Mac .pkg, installs and uninstalls each one on real Windows,
+Apple Silicon Mac and Intel Mac runners, and publishes a GitHub Release with the files and install instructions. It refuses to publish if
 the tag doesn't match `__version__`.
 
 ## Building
@@ -190,11 +192,13 @@ Check `POLICY_URL` and, if wanted, the public key in
 
 ```sh
 pip install -e '.[dev]'
-python -m nuitka --onefile --output-filename=sq-classroom sq-classroom.py        # macOS / Linux
+python -m nuitka --onefile --output-filename=sq-classroom sq-classroom.py        # macOS (on each chip) / Linux
 python -m nuitka --onefile --output-filename=StayQrious-Classroom-Setup.exe sq-classroom.py    # Windows
 ```
 
-- **Linux:** Nuitka also needs `patchelf`.
+- **Mac:** build once on an Apple Silicon Mac and once on an Intel Mac, then combine them with
+  `tools/build_macos_pkg.sh APPLE_SILICON_FILE INTEL_FILE VERSION StayQrious-Classroom-macOS.pkg`.
+- **Linux** (not built by CI): Nuitka also needs `patchelf`.
 - **Sign the binaries** (Windows Authenticode, Apple Developer ID plus notarization).
   Otherwise antivirus tools will flag a program that runs as SYSTEM and closes other apps.
   The Mac .pkg needs a **Developer ID Installer** certificate (`productbuild --sign`) and
@@ -244,7 +248,7 @@ Other commands:
 The log is `agent.log` in the data directory (`%ProgramData%\StayQrious\Classroom`,
 `/Library/Application Support/StayQrious/Classroom`, `/var/lib/sq-classroom`).
 
-CI installs and uninstalls the built executable on Windows, macOS and Linux runners on every
+CI installs and uninstalls the built executable on Windows, Apple Silicon Mac and Intel Mac runners on every
 push, and checks that the service starts.
 
 ## Testing

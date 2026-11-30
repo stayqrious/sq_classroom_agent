@@ -24,10 +24,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
-            asset: StayQrious-Classroom-Linux
-          - os: macos-latest  # Apple Silicon
-            asset: StayQrious-Classroom-macOS
+          - os: macos-latest  # Apple Silicon (M series)
+            asset: StayQrious-Classroom-macOS-AppleSilicon
+          - os: macos-15-intel  # Intel
+            asset: StayQrious-Classroom-macOS-Intel
           - os: windows-latest
             asset: StayQrious-Classroom-Setup.exe
     runs-on: ${{ matrix.os }}
@@ -36,10 +36,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: pip install -e '.[dev]' patchelf
-        if: runner.os == 'Linux'
       - run: pip install -e '.[dev]'
-        if: runner.os != 'Linux'
       - name: Build single-file executable
         shell: bash
         run: |
@@ -54,7 +51,9 @@ jobs:
           python -m nuitka --onefile --assume-yes-for-downloads "${details[@]}" \
             --output-filename=${{ matrix.asset }} sq-classroom.py
       - name: Smoke test
-        run: ./${{ matrix.asset }} --version
+        run: |
+          ./${{ matrix.asset }} --version
+          if [ "$RUNNER_OS" = "macOS" ]; then file ${{ matrix.asset }} | tee /dev/stderr | grep -q "$(uname -m)"; fi
         shell: bash
       - name: Show file details (Windows)
         if: runner.os == 'Windows'
@@ -64,17 +63,6 @@ jobs:
         with:
           name: ${{ matrix.asset }}
           path: ${{ matrix.asset }}
-      - name: Build the double-click installer (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          version=$(python -c "import sq_classroom; print(sq_classroom.__version__)")
-          tools/build_macos_pkg.sh ${{ matrix.asset }} "$version" StayQrious-Classroom-macOS.pkg
-          pkgutil --check-signature StayQrious-Classroom-macOS.pkg || true  # unsigned for now
-      - uses: actions/upload-artifact@v4
-        if: runner.os == 'macOS'
-        with:
-          name: StayQrious-Classroom-macOS.pkg
-          path: StayQrious-Classroom-macOS.pkg
 
       - name: Install and uninstall (Windows)
         if: runner.os == 'Windows'
@@ -111,6 +99,16 @@ jobs:
           $boot = (Get-Content "$env:ProgramData\StayQrious\Classroom\trusted_time.json" | ConvertFrom-Json).boot
           if (-not $boot) { throw "could not read the Windows boot ID" }
           Write-Host "Boot ID: $boot"
+
+          # Move the clock 3 hours ahead with the policy server unreachable: the agent's time must not move.
+          $real = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          Set-Date -Adjust ([TimeSpan]::FromHours(3)) | Out-Null
+          $agent = & "$dir\sq-classroom.exe" status --policy-url "file:///C:/nonexistent.json" |
+            python -c "import json, sys, datetime as d; print(int(d.datetime.fromisoformat(json.load(sys.stdin)['time']).timestamp()))"
+          Set-Date -Adjust ([TimeSpan]::FromHours(-3)) | Out-Null
+          $diff = [int]$agent - $real
+          Write-Host "agent's time minus real time: $diff s (the clock had been moved 3 hours ahead)"
+          if ([Math]::Abs($diff) -gt 60) { throw "the agent's time followed the device clock" }
 
           # End the agent as Task Manager would; the task's every-minute trigger must start it again.
           $old = @(Get-Process sq-classroom -ErrorAction SilentlyContinue).Id
@@ -155,59 +153,6 @@ jobs:
           $global:LASTEXITCODE = 0
           Write-Host "Windows install/uninstall OK"
 
-      - name: Install and uninstall (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          set -eux
-          # Install with a test policy: class hours now, and only a renamed copy of sleep closed.
-          cp "$(command -v sleep)" "$RUNNER_TEMP/sqcitarget"
-          python tools/ci_policy.py "$RUNNER_TEMP/ci-policy.json" sqcitarget
-          sudo ./${{ matrix.asset }} install --policy-url "file://$RUNNER_TEMP/ci-policy.json"
-          systemctl is-active sq-classroom.service
-          for i in $(seq 60); do sudo test -f /var/lib/sq-classroom/agent.log && break; sleep 1; done
-          "$RUNNER_TEMP/sqcitarget" 600 & pid=$!
-          for i in $(seq 60); do kill -0 $pid 2>/dev/null || break; sleep 1; done
-          sudo cat /var/lib/sq-classroom/agent.log
-          if kill -0 $pid 2>/dev/null; then echo "the agent did not close sqcitarget"; exit 1; fi
-          sudo test -f /etc/opt/chrome/policies/managed/sq_classroom.json
-          # Kill the agent; systemd must start it again.
-          old=$(systemctl show -p MainPID --value sq-classroom.service)
-          sudo systemctl kill -s KILL sq-classroom.service
-          for i in $(seq 60); do
-            new=$(systemctl show -p MainPID --value sq-classroom.service)
-            [ "$new" != 0 ] && [ "$new" != "$old" ] && break; sleep 1
-          done
-          [ "$new" != 0 ] && [ "$new" != "$old" ]
-          echo "The agent was running again (pid $old -> $new)"
-          # Move the clock 3 hours ahead with the policy server unreachable: the agent's time must not move.
-          sudo /opt/sq-classroom/sq-classroom status | grep '"time'
-          real=$(date +%s)
-          sudo date -s "@$((real + 3 * 3600))" > /dev/null
-          agent=$(sudo /opt/sq-classroom/sq-classroom status --policy-url file:///nonexistent \
-            | python -c "import json, sys, datetime as d; print(int(d.datetime.fromisoformat(json.load(sys.stdin)['time']).timestamp()))")
-          sudo date -s "@$((real + 2))" > /dev/null
-          echo "agent's time minus real time: $((agent - real)) s (the clock had been moved 3 hours ahead)"
-          [ $((agent - real)) -gt -60 ] && [ $((agent - real)) -lt 60 ]
-          sudo /opt/sq-classroom/sq-classroom uninstall
-          test ! -e /opt/sq-classroom
-          test ! -e /etc/systemd/system/sq-classroom.service
-          echo "Linux install/uninstall OK"
-
-      - name: Install from the .pkg and uninstall (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          set -eux
-          sudo installer -pkg StayQrious-Classroom-macOS.pkg -target /
-          sudo launchctl print system/com.stayqrious.classroom | grep -E "state =|program ="
-          test -x /Library/StayQrious/Classroom/sq-classroom
-          log="/Library/Application Support/StayQrious/Classroom/agent.log"
-          for i in $(seq 60); do sudo test -f "$log" && break; sleep 1; done
-          sudo cat "$log"
-          sudo /Library/StayQrious/Classroom/sq-classroom uninstall
-          test ! -e /Library/StayQrious
-          test ! -e /Library/LaunchDaemons/com.stayqrious.classroom.plist
-          echo "macOS .pkg install/uninstall OK"
-
       - name: Install and uninstall (macOS)
         if: runner.os == 'macOS'
         run: |
@@ -231,14 +176,68 @@ jobs:
           echo "The agent was running again (pid $old -> $new)"
           sudo /Library/StayQrious/Classroom/sq-classroom status | grep '"time'
           grep -q '"boot": "[^"]' "/Library/Application Support/StayQrious/Classroom/trusted_time.json"
+          # Move the clock 3 hours ahead with the policy server unreachable: the agent's time must not move.
+          real=$(date +%s)
+          sudo date -f %s "$((real + 3 * 3600))" > /dev/null
+          agent=$(sudo /Library/StayQrious/Classroom/sq-classroom status --policy-url file:///nonexistent \
+            | python -c "import json, sys, datetime as d; print(int(d.datetime.fromisoformat(json.load(sys.stdin)['time']).timestamp()))")
+          sudo date -f %s "$((real + 2))" > /dev/null
+          echo "agent's time minus real time: $((agent - real)) s (the clock had been moved 3 hours ahead)"
+          [ $((agent - real)) -gt -60 ] && [ $((agent - real)) -lt 60 ]
           sudo /Library/StayQrious/Classroom/sq-classroom uninstall
           test ! -e /Library/StayQrious
           test ! -e /Library/LaunchDaemons/com.stayqrious.classroom.plist
           echo "macOS install/uninstall OK"
 
+  macos-pkg:
+    # One double-click installer for every Mac: it carries both builds and installs the right one.
+    needs: build
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: StayQrious-Classroom-macOS-*
+          merge-multiple: true
+          path: dist
+      - name: Build the .pkg
+        run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' sq_classroom/__init__.py)
+          tools/build_macos_pkg.sh dist/StayQrious-Classroom-macOS-AppleSilicon \
+            dist/StayQrious-Classroom-macOS-Intel "$version" StayQrious-Classroom-macOS.pkg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StayQrious-Classroom-macOS.pkg
+          path: StayQrious-Classroom-macOS.pkg
+
+  macos-pkg-test:
+    needs: macos-pkg
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]  # Apple Silicon, Intel
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: StayQrious-Classroom-macOS.pkg
+      - name: Install from the .pkg and uninstall
+        run: |
+          set -eux
+          sudo installer -pkg StayQrious-Classroom-macOS.pkg -target /
+          sudo launchctl print system/com.stayqrious.classroom | grep -E "state =|program ="
+          file /Library/StayQrious/Classroom/sq-classroom | tee /dev/stderr | grep -q "$(uname -m)"  # the build for this Mac
+          log="/Library/Application Support/StayQrious/Classroom/agent.log"
+          for i in $(seq 60); do sudo test -f "$log" && break; sleep 1; done
+          sudo cat "$log"
+          sudo /Library/StayQrious/Classroom/sq-classroom uninstall
+          test ! -e /Library/StayQrious
+          test ! -e /Library/LaunchDaemons/com.stayqrious.classroom.plist
+          echo "macOS .pkg install/uninstall OK on $(uname -m)"
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, macos-pkg-test]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -265,16 +264,13 @@ jobs:
           approve the Windows admin prompt. To remove it: Settings > Apps > Installed apps >
           StayQrious Classroom > Uninstall.
 
-          **macOS (Apple Silicon):** download `StayQrious-Classroom-macOS.pkg` and double-click it,
-          then follow the installer and enter an administrator password. (The plain
-          `StayQrious-Classroom-macOS` file is for installing from Terminal:
-          `sudo ./StayQrious-Classroom-macOS install`.)
+          **macOS (Intel and Apple Silicon):** download `StayQrious-Classroom-macOS.pkg` and
+          double-click it, then follow the installer and enter an administrator password. It installs
+          the right build for the Mac. To remove it, in Terminal:
+          `sudo /Library/StayQrious/Classroom/sq-classroom uninstall`
 
-          **Linux:** download `StayQrious-Classroom-Linux`, then:
-          `chmod +x StayQrious-Classroom-Linux && sudo ./StayQrious-Classroom-Linux install`
-
-          To remove it on macOS or Linux: `sudo /Library/StayQrious/Classroom/sq-classroom uninstall`
-          (macOS) or `sudo /opt/sq-classroom/sq-classroom uninstall` (Linux).
+          (For installing from Terminal instead: `StayQrious-Classroom-macOS-AppleSilicon` or
+          `StayQrious-Classroom-macOS-Intel`, then `sudo ./<file> install`.)
 
           These builds are not code-signed yet, so Windows SmartScreen ("More info" > "Run anyway")
           warns before running them, and macOS refuses to open the .pkg at first: open System
