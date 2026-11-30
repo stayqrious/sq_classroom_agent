@@ -91,7 +91,7 @@ def test_unknown_time_applies_class_rules_and_keeps_asking_the_server():
     assert chrome.applied == DEFAULT_POLICY["chrome"] and enforced
     now[0] = config.UNKNOWN_TIME_REFRESH_SECONDS
     agent.tick()
-    assert store.loads == 2  # retried after 30 s, not 10 min
+    assert store.loads == 2  # retried after 30 s, not the usual minute
 
 
 class FakeProc:

@@ -16,7 +16,7 @@ them from the published file to show them, and `sq-classroom status` prints them
 
 The allow and block lists, and the schedule, are one static file,
 [`site/policy.json`](site/policy.json), published by **Cloudflare Pages** at
-`https://stayqrious-classroom.pages.dev/policy.json`. The agent downloads it every 10 minutes.
+`https://stayqrious-classroom.pages.dev/policy.json`. The agent downloads it every minute.
 If it can't, it uses the last copy it downloaded, and if it has none, a **default list built
 into the executable**.
 
@@ -41,7 +41,7 @@ agent and a post-install script that runs `sq-classroom install`, so it installs
 command line does. It installs only on Apple Silicon Macs with macOS 11 or later.
 
 ```
-edit site/policy.json ─► merge to main ─► Cloudflare Pages ─► /policy.json ─► agent on each laptop (every 10 min)
+edit site/policy.json ─► merge to main ─► Cloudflare Pages ─► /policy.json ─► agent on each laptop (every minute)
                                                                                   │
                      downloaded policy ─► last downloaded copy ─► built-in default ◄┘
                                                                                   │
@@ -132,7 +132,7 @@ those too. There the agent closes only the apps in `block`.
    and add one to `version`.
 2. Merge the change into `main`. CI checks the file is a valid policy on every push.
 3. Cloudflare Pages publishes it within a minute or two, and laptops pick it up within
-   10 minutes. No rebuild or reinstall is needed.
+   a minute. No rebuild or reinstall is needed.
 
 ### One-time Cloudflare Pages setup
 
