@@ -116,13 +116,15 @@ jobs:
           Write-Host "Boot ID: $boot"
 
           # Move the clock 3 hours ahead with the policy server unreachable: the agent's time must not move.
-          $real = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+          # Compared with the agent's own time just before, so a runner whose clock is a little off can't fail it.
+          function AgentTime { & "$dir\sq-classroom.exe" status --policy-url "file:///C:/nonexistent.json" |
+            python -c "import json, sys, datetime as d; print(int(d.datetime.fromisoformat(json.load(sys.stdin)['time']).timestamp()))" }
+          $before = AgentTime
           Set-Date -Adjust ([TimeSpan]::FromHours(3)) | Out-Null
-          $agent = & "$dir\sq-classroom.exe" status --policy-url "file:///C:/nonexistent.json" |
-            python -c "import json, sys, datetime as d; print(int(d.datetime.fromisoformat(json.load(sys.stdin)['time']).timestamp()))"
+          $agent = AgentTime
           Set-Date -Adjust ([TimeSpan]::FromHours(-3)) | Out-Null
-          $diff = [int]$agent - $real
-          Write-Host "agent's time minus real time: $diff s (the clock had been moved 3 hours ahead)"
+          $diff = [int]$agent - [int]$before
+          Write-Host "agent's time moved $diff s while the clock was moved 3 hours ahead"
           if ([Math]::Abs($diff) -gt 60) { throw "the agent's time followed the device clock" }
 
           # End the agent as Task Manager would; the task's every-minute trigger must start it again.
@@ -223,13 +225,16 @@ jobs:
           sudo /Library/StayQrious/Classroom/sq-classroom status | grep '"time'
           grep -q '"boot": "[^"]' "/Library/Application Support/StayQrious/Classroom/trusted_time.json"
           # Move the clock 3 hours ahead with the policy server unreachable: the agent's time must not move.
+          # Compared with the agent's own time just before, so a runner whose clock is a little off can't fail it.
+          agent_time() { sudo /Library/StayQrious/Classroom/sq-classroom status --policy-url file:///nonexistent \
+            | python -c "import json, sys, datetime as d; print(int(d.datetime.fromisoformat(json.load(sys.stdin)['time']).timestamp()))"; }
+          before=$(agent_time)
           real=$(date +%s)
           sudo date -f %s "$((real + 3 * 3600))" > /dev/null
-          agent=$(sudo /Library/StayQrious/Classroom/sq-classroom status --policy-url file:///nonexistent \
-            | python -c "import json, sys, datetime as d; print(int(d.datetime.fromisoformat(json.load(sys.stdin)['time']).timestamp()))")
+          agent=$(agent_time)
           sudo date -f %s "$((real + 2))" > /dev/null
-          echo "agent's time minus real time: $((agent - real)) s (the clock had been moved 3 hours ahead)"
-          [ $((agent - real)) -gt -60 ] && [ $((agent - real)) -lt 60 ]
+          echo "agent's time moved $((agent - before)) s while the clock was moved 3 hours ahead"
+          [ $((agent - before)) -gt -60 ] && [ $((agent - before)) -lt 60 ]
 
           # Self-update, with a test signing key: publish this same build as "9.9.9"; the agent must
           # install it and report it working. Then publish a broken "9.9.10"; it must go back by itself.
