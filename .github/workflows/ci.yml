@@ -23,7 +23,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14  # Apple Silicon (M series); the oldest image runs on the most Macs
+          - os: macos-latest  # Apple Silicon (M series)
             asset: StayQrious-Classroom-macOS-AppleSilicon
           - os: macos-15-intel  # Intel
             asset: StayQrious-Classroom-macOS-Intel
@@ -292,7 +292,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, macos-15-intel]  # Apple Silicon, Intel
+        os: [macos-latest, macos-15-intel]  # Apple Silicon, Intel
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/download-artifact@v4
