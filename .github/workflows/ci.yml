@@ -118,8 +118,10 @@ jobs:
           # End the agent as Task Manager would; the task's every-minute trigger must start it again.
           $old = @(Get-Process sq-classroom -ErrorAction SilentlyContinue).Id
           if (-not $old) { throw "the agent is not running" }
-          taskkill /F /T /IM sq-classroom.exe
-          if ($LASTEXITCODE -ne 0) { throw "could not end the agent" }
+          # (taskkill can report an error when part of the process tree has already exited; what
+          # matters is that the agent comes back with a new process, checked below.)
+          taskkill /F /T /IM sq-classroom.exe | Out-Host
+          $global:LASTEXITCODE = 0
           $back = $null
           for ($i = 0; $i -lt 150 -and -not $back; $i++) {
             Start-Sleep 1
