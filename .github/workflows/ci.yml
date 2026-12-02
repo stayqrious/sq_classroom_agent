@@ -264,7 +264,7 @@ jobs:
   macos-pkg:
     # One double-click installer for every Mac: it carries both builds and installs the right one.
     needs: build
-    runs-on: macos-latest
+    runs-on: macos-15-intel  # packaging only; Apple Silicon runners are often short
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
