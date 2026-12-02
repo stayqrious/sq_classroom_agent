@@ -112,17 +112,21 @@ def _validate_process_rules(rules, where: str) -> None:
     _require(_is_str_list(rules.get("block", [])), f"{where}.block must be a list of names")
 
 
-def verify_envelope(envelope, public_key_hex: str) -> dict:
-    """Verify the envelope's signature and return the validated policy."""
+def verify_signed(envelope, public_key_hex: str):
+    """Check a signed envelope ({"payload": base64, "sig": base64}) and return its JSON payload."""
     _require(bool(public_key_hex), "no public key configured")
     try:
         raw = base64.b64decode(envelope["payload"], validate=True)
         signature = base64.b64decode(envelope["sig"], validate=True)
         VerifyKey(bytes.fromhex(public_key_hex)).verify(raw, signature)
-        policy = json.loads(raw)
+        return json.loads(raw)
     except (KeyError, TypeError, ValueError, binascii.Error, BadSignatureError) as exc:
         raise PolicyError(f"envelope rejected: {exc}") from exc
-    return validate(policy)
+
+
+def verify_envelope(envelope, public_key_hex: str) -> dict:
+    """Verify the envelope's signature and return the validated policy."""
+    return validate(verify_signed(envelope, public_key_hex))
 
 
 def parse_policy(document, public_key_hex: str) -> dict:

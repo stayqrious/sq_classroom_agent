@@ -12,3 +12,5 @@ __pycache__/
 .pytest_cache/
 worker/node_modules/
 worker/.wrangler/
+# Written by CI from the UPDATE_SIGNING_KEY secret
+sq_classroom/build_keys.py

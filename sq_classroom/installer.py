@@ -77,10 +77,14 @@ def is_installed_copy() -> bool:
 
 
 def service_arguments() -> list[str]:
-    """What the service runs: ``run``, plus the policy URL if install was given another one (CI)."""
+    """What the service runs: ``run``, plus any policy or update source install was given (CI)."""
     arguments = ["run"]
     if config.POLICY_URL != config.DEFAULT_POLICY_URL:
         arguments += ["--policy-url", config.POLICY_URL]
+    if config.UPDATE_URL != config.DEFAULT_UPDATE_URL:
+        arguments += ["--update-url", config.UPDATE_URL]
+    if config.UPDATE_PUBLIC_KEY_HEX != config.DEFAULT_UPDATE_PUBLIC_KEY_HEX:
+        arguments += ["--update-key", config.UPDATE_PUBLIC_KEY_HEX]
     return arguments
 
 
@@ -323,17 +327,10 @@ def _windows_uninstall() -> None:
         _remove_install_dir()
 
 
-def _windows_delete_folder_after_exit(folder: Path) -> None:
-    """A running .exe cannot delete itself, so remove its folder a few seconds after we exit.
-
-    The helper is started through WMI so it runs outside the onefile launcher's job object
-    (which kills every process it started when it exits). Deletion at the next reboot is
-    registered as well, in case the helper cannot run.
-    """
-    import ctypes  # noqa: PLC0415
-
-    command = (f'cmd /c ping -n 5 127.0.0.1 >nul & rmdir /s /q "{folder}" & rmdir "{folder.parent}"'
-               .replace("'", "''"))
+def _windows_start_detached(command_line: str) -> None:
+    """Start a hidden process through WMI, so it runs outside the onefile launcher's job object
+    (which kills every process it started when it exits) and outlives the agent's own task."""
+    command = command_line.replace("'", "''")
     script = (
         f"$a = @{{CommandLine='{command}'; CurrentDirectory=$env:SystemRoot}}; "
         "try { $a.ProcessStartupInformation = New-CimInstance -ClassName Win32_ProcessStartup "
@@ -345,6 +342,26 @@ def _windows_delete_folder_after_exit(folder: Path) -> None:
         capture_output=True,
         creationflags=0x08000000,  # CREATE_NO_WINDOW
     )
+
+
+def start_detached(arguments: list[str]) -> None:
+    """Start a process that keeps running when the agent and its service are stopped."""
+    if sys.platform == "win32":
+        _windows_start_detached(subprocess.list2cmdline(arguments))
+        return
+    # A new session leaves launchd's (or systemd's) process group, which is killed with the agent.
+    subprocess.Popen(arguments, start_new_session=True, close_fds=True, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _windows_delete_folder_after_exit(folder: Path) -> None:
+    """A running .exe cannot delete itself, so remove its folder a few seconds after we exit.
+
+    Deletion at the next reboot is registered as well, in case the helper cannot run.
+    """
+    import ctypes  # noqa: PLC0415
+
+    _windows_start_detached(f'cmd /c ping -n 5 127.0.0.1 >nul & rmdir /s /q "{folder}" & rmdir "{folder.parent}"')
     delay_until_reboot = 0x4  # MOVEFILE_DELAY_UNTIL_REBOOT
     for path in [*sorted(folder.rglob("*"), reverse=True), folder]:  # files first, then folders
         ctypes.windll.kernel32.MoveFileExW(str(path), None, delay_until_reboot)

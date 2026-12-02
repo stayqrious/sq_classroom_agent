@@ -18,6 +18,21 @@ POLICY_URL = os.environ.get("SQ_CLASSROOM_POLICY_URL", DEFAULT_POLICY_URL)
 PUBLIC_KEY_HEX = os.environ.get("SQ_CLASSROOM_PUBLIC_KEY", "")
 
 
+# Automatic updates of the agent itself (sq_classroom/updater.py). CI publishes the signed
+# manifest and the files to a second Cloudflare Pages project. The public key that checks the
+# signature is embedded at build time from the UPDATE_SIGNING_KEY GitHub secret
+# (sq_classroom/build_keys.py, not in git); a build without it never updates itself.
+DEFAULT_UPDATE_URL = "https://stayqrious-classroom-downloads.pages.dev/latest.json"
+UPDATE_URL = os.environ.get("SQ_CLASSROOM_UPDATE_URL", DEFAULT_UPDATE_URL)
+try:
+    from .build_keys import UPDATE_PUBLIC_KEY_HEX as DEFAULT_UPDATE_PUBLIC_KEY_HEX
+except ImportError:
+    DEFAULT_UPDATE_PUBLIC_KEY_HEX = ""
+UPDATE_PUBLIC_KEY_HEX = os.environ.get("SQ_CLASSROOM_UPDATE_PUBLIC_KEY", DEFAULT_UPDATE_PUBLIC_KEY_HEX)
+UPDATE_CHECK_SECONDS = 15 * 60  # how often to look for a new version (outside class hours only)
+UPDATE_HEALTHY_AFTER_SECONDS = 30  # a new version counts as working after running this long
+UPDATE_HEALTH_TIMEOUT_SECONDS = 300  # ...and is rolled back if it hasn't by then
+
 REFRESH_SECONDS = 60  # how often to re-fetch the policy (also refreshes the time)
 UNKNOWN_TIME_REFRESH_SECONDS = 30  # how often to try while the time is unknown
 ACTIVE_TICK_SECONDS = 2  # enforcement interval during class hours
