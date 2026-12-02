@@ -1,0 +1,2 @@
+[console_scripts]
+sq-classroom = sq_classroom.__main__:main

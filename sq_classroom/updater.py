@@ -51,10 +51,15 @@ def updates_dir() -> Path:
 
 
 def parse_version(text: str) -> tuple[int, ...]:
-    parts = tuple(int(part) for part in str(text).split("."))
-    if not parts or any(part < 0 for part in parts):
+    """A comparable key for "1.2.3" or a branch build's "1.2.3-dev.45", which sorts just before 1.2.3."""
+    base, dev = str(text), None
+    if "-dev." in base:
+        base, dev = base.split("-dev.", 1)
+    parts = [int(part) for part in base.split(".")]
+    if not parts or any(part < 0 for part in parts) or (dev is not None and not dev.isdigit()):
         raise ValueError(f"bad version {text!r}")
-    return parts
+    parts += [0] * (3 - len(parts))
+    return (*parts, 0, int(dev)) if dev is not None else (*parts, 1, 0)
 
 
 def platform_key() -> str:

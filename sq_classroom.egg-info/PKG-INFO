@@ -1,0 +1,11 @@
+Metadata-Version: 2.4
+Name: sq-classroom
+Version: 0.1.0
+Summary: StayQrious classroom agent: class-hours lockdown for Chrome and desktop apps
+Requires-Python: >=3.11
+Requires-Dist: psutil>=6.0
+Requires-Dist: PyNaCl>=1.5
+Requires-Dist: tzdata; sys_platform == "win32"
+Provides-Extra: dev
+Requires-Dist: pytest>=8; extra == "dev"
+Requires-Dist: nuitka>=2.5; extra == "dev"

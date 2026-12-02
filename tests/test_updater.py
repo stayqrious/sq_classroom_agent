@@ -182,3 +182,21 @@ def test_updates_are_off_without_a_key(monkeypatch):
     monkeypatch.setattr(config, "UPDATE_PUBLIC_KEY_HEX", "")
     assert updater.Updater(url="u").enabled is False
     assert updater.Updater(url="u", public_key_hex=PUBLIC).enabled is True
+
+
+def test_branch_dev_builds_sort_just_before_their_release():
+    order = ["0.0.9", "0.1.0-dev.3", "0.1.0-dev.12", "0.1.0", "0.1.1-dev.1", "0.1.1", "0.2"]
+    keys = [updater.parse_version(v) for v in order]
+    assert keys == sorted(keys) and len(set(keys)) == len(keys)
+    assert updater.parse_version("0.2") == updater.parse_version("0.2.0")
+    for bad in ("0.1.0-dev.", "0.1.0-dev.x", "one", "0.1.0-beta"):
+        with pytest.raises(ValueError):
+            updater.parse_version(bad)
+
+
+def test_a_dev_build_takes_a_newer_release(release):
+    manifest, directory = release
+    started = []
+    agent_updater = make_updater(directory, signed(manifest("0.1.0")), started)
+    agent_updater.current_version = "0.1.0-dev.7"
+    assert agent_updater.check() == "started the update to 0.1.0"

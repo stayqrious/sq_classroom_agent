@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+env:
+  # Builds of main carry the plain version; every other branch adds -dev.<run number>.
+  RELEASE_BUILD: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -36,7 +40,13 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -e '.[dev]'
+      - name: Set the version
+        shell: bash
+        run: |
+          if [ "$RELEASE_BUILD" = true ]; then python tools/ci_version.py; else python tools/ci_version.py --dev ${{ github.run_number }}; fi
       - name: Embed the update signing public key
+        # Only release builds: a dev build must never replace itself with a published release.
+        if: env.RELEASE_BUILD == 'true'
         shell: bash
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
@@ -44,7 +54,7 @@ jobs:
       - name: Build single-file executable
         shell: bash
         run: |
-          version=$(python -c "import sq_classroom; print(sq_classroom.__version__)")
+          version=$(python tools/ci_version.py)  # without any -dev suffix: Windows wants numbers only
           details=()
           if [ "$RUNNER_OS" = "Windows" ]; then
             # Shown under right-click > Properties > Details, and in the UAC prompt.
@@ -279,7 +289,7 @@ jobs:
           path: dist
       - name: Build the .pkg
         run: |
-          version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' sq_classroom/__init__.py)
+          if [ "$RELEASE_BUILD" = true ]; then version=$(python3 tools/ci_version.py); else version=$(python3 tools/ci_version.py --dev ${{ github.run_number }}); fi
           tools/build_macos_pkg.sh dist/StayQrious-Classroom-macOS-AppleSilicon \
             dist/StayQrious-Classroom-macOS-Intel "$version" StayQrious-Classroom-macOS.pkg
       - uses: actions/upload-artifact@v4
