@@ -310,7 +310,7 @@ jobs:
   publish-update:
     # A new version number on main: publish it as a release of this (public) repository, where
     # laptops update themselves from and families download it.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     needs: [build, macos-pkg-test]
     runs-on: ubuntu-latest
     permissions:
