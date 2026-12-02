@@ -13,10 +13,12 @@ on:
 jobs:
   rollout:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
-      RELEASES_REPO: stayqrious/sq_classroom_releases
+      RELEASES_REPO: ${{ github.repository }}
       UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
-      GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v5

@@ -3,7 +3,6 @@ name: CI
 on:
   push:
     branches: ["**"]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -80,8 +79,19 @@ jobs:
           $log = "$env:ProgramData\StayQrious\Classroom\agent.log"
           $chrome = "HKLM:\SOFTWARE\Policies\Google\Chrome"
 
-          # What the real Windows policy would close here during class (for the log only).
-          ./StayQrious-Classroom-Setup.exe status --policy-url "file:///$("$PWD/site/policy.json" -replace '\\', '/')"
+          # What the real Windows policy would close here during class. A renamed program must not be
+          # trusted: ping.exe copied to a user folder as chrome.exe (it's signed by Microsoft, not Google).
+          $fake = "$env:RUNNER_TEMP\chrome.exe"
+          Copy-Item "$env:SystemRoot\System32\PING.EXE" $fake
+          $fakeProcess = Start-Process $fake -ArgumentList "-n", "300", "127.0.0.1" -PassThru -WindowStyle Hidden
+          $close = (./StayQrious-Classroom-Setup.exe status --policy-url "file:///$("$PWD/site/policy.json" -replace '\\', '/')" |
+            ConvertFrom-Json).would_close_in_class
+          Stop-Process -Id $fakeProcess.Id -Force
+          Write-Host "Would close during class: $($close -join ', ')"
+          if ($close -notcontains "chrome.exe") { throw "a program renamed to chrome.exe was trusted" }
+          foreach ($genuine in "svchost.exe", "explorer.exe", "conhost.exe") {
+            if ($close -contains $genuine) { throw "a genuine Windows process ($genuine) would be closed" }
+          }
 
           # Install with a test policy: class hours now, and only ping.exe closed.
           $policy = "$env:RUNNER_TEMP\ci-policy.json"
@@ -298,15 +308,17 @@ jobs:
           echo "macOS .pkg install/uninstall OK on $(uname -m)"
 
   publish-update:
-    # A new version number on main: publish it as a release of the public releases repository,
-    # where laptops update themselves from (and families download it).
+    # A new version number on main: publish it as a release of this (public) repository, where
+    # laptops update themselves from and families download it.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [build, macos-pkg-test]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
-      RELEASES_REPO: stayqrious/sq_classroom_releases
+      RELEASES_REPO: ${{ github.repository }}
       UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
-      GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v5
@@ -316,8 +328,8 @@ jobs:
       - name: Is this version new?
         id: check
         run: |
-          if [ -z "$UPDATE_SIGNING_KEY" ] || [ -z "$GH_TOKEN" ]; then
-            echo "::warning::UPDATE_SIGNING_KEY or RELEASES_TOKEN is not set; nothing is published"
+          if [ -z "$UPDATE_SIGNING_KEY" ]; then
+            echo "::warning::UPDATE_SIGNING_KEY is not set; nothing is published"
             echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
           version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' sq_classroom/__init__.py)
@@ -359,6 +371,6 @@ jobs:
           warns before running them, and macOS refuses to open the .pkg at first: open System
           Settings > Privacy & Security and click "Open Anyway".
           NOTES
-          gh release create "v$VERSION" --repo "$RELEASES_REPO" --title "StayQrious Classroom $VERSION" \
+          gh release create "v$VERSION" --repo "$RELEASES_REPO" --target "$GITHUB_SHA" --title "StayQrious Classroom $VERSION" \
             --notes-file notes.md dist/StayQrious-Classroom-Setup.exe dist/StayQrious-Classroom-macOS.pkg \
             dist/StayQrious-Classroom-macOS-AppleSilicon dist/StayQrious-Classroom-macOS-Intel dist/latest.json

@@ -1,7 +1,7 @@
 """Automatic updates of the agent itself.
 
-CI publishes each new version as a release of the public releases repository
-(config.RELEASES_REPO), with a signed manifest, ``latest.json``, next to the files:
+CI publishes each new version as a release of this repository (config.RELEASES_REPO, public),
+with a signed manifest, ``latest.json``, next to the files:
 
     {"version": "0.1.1", "rollout_percent": 100,
      "files": {"windows": {"url": ..., "sha256": ..., "size": ...},

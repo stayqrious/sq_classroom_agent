@@ -9,11 +9,26 @@ always wins over ``allow``.
 
 The policy can give one set of rules for every OS (``{"mode": ...}``) or one per OS
 (``{"windows": {...}, "macos": {...}, "linux": {...}}``).
+
+On Windows a name alone isn't trusted, since anyone can rename a game to chrome.exe. A process
+allowed by name is kept only if its program is genuine:
+
+- Windows' own processes (ESSENTIALS): only from folders standard users can't write to.
+- Chrome: from such a folder (Program Files), or signed by Google (Chrome installed for one
+  user lives in that user's own folder).
+- Other ``allow`` entries: from such a folder, or signed by the publisher the entry names
+  ("zoom.exe@Zoom Video Communications, Inc.") for apps that install into the user's folder.
+- This agent's setup file: the same file as the installed agent.
+
+A signature alone isn't enough for Windows' own names: Microsoft also signs games.
 """
 
+import hashlib
 import logging
 import os
+import subprocess
 import sys
+from pathlib import PureWindowsPath
 
 import psutil
 
@@ -57,15 +72,116 @@ def for_platform(processes: dict) -> dict:
     return processes.get(platform_key(), {"mode": "blocklist"})
 
 
-def should_close(name: str, rules: dict) -> bool:
+CHROME_NAMES = {"chrome.exe", "chrome_proxy.exe", "chrome_pwa_launcher.exe", "notification_helper.exe"}
+AGENT_NAMES = {"sq-classroom.exe", "stayqrious-classroom-setup.exe"}
+
+
+def _allow_entries(rules: dict) -> dict[str, str | None]:
+    """{"chrome.exe": None, "zoom.exe": "zoom video communications, inc."} from the allow list."""
+    entries = {}
+    for entry in rules.get("allow", []):
+        name, _, publisher = entry.partition("@")
+        entries[name.strip().lower()] = publisher.strip().lower() or None
+    return entries
+
+
+def should_close(name: str, rules: dict, exe: str | None = None) -> bool:
     name = name.lower()
     block = {n.lower() for n in rules.get("block", [])}
     if name in block:
         return True
-    if rules.get("mode") == "allowlist":
-        allow = {n.lower() for n in rules.get("allow", [])} | ESSENTIALS
-        return name not in allow
+    if rules.get("mode") != "allowlist":
+        return False
+    allowed = _allow_entries(rules)
+    if name not in allowed and name not in ESSENTIALS:
+        return True
+    return not is_genuine(name, exe, allowed.get(name))
+
+
+def is_genuine(name: str, exe: str | None, publisher: str | None = None) -> bool:
+    """Whether a program allowed by name really is that program (Windows; elsewhere always)."""
+    if sys.platform != "win32" or not exe:
+        return True  # nothing to check against (a person's own programs are always readable)
+    if _protected_location(exe):
+        return True
+    if name in AGENT_NAMES:
+        return _is_this_agent(exe)
+    if publisher:
+        return _signer(exe) == publisher
+    if name in CHROME_NAMES:
+        return _signer(exe) == "google llc"
     return False
+
+
+def _protected_location(exe: str) -> bool:
+    """In a folder standard users can't write to. Only these exact folders of Windows' own:
+    System32 has subfolders anyone can write to (spool\\drivers\\color, Tasks)."""
+    path = PureWindowsPath(exe)
+    system_root = PureWindowsPath(os.environ.get("SystemRoot", r"C:\Windows"))
+    if path.parent in (system_root, system_root / "System32", system_root / "SysWOW64"):
+        return True
+    program_data = PureWindowsPath(os.environ.get("ProgramData", r"C:\ProgramData"))
+    trees = [system_root / "SystemApps", system_root / "ImmersiveControlPanel",
+             program_data / "Microsoft" / "Windows Defender" / "Platform"]
+    for variable in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"):
+        if os.environ.get(variable):
+            trees.append(PureWindowsPath(os.environ[variable]))
+    return any(path.is_relative_to(tree) for tree in trees)
+
+
+_signer_cache: dict[tuple, str | None] = {}
+_sha_cache: dict[tuple, str | None] = {}
+
+
+def _file_key(path: str) -> tuple | None:
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return None
+    return (path.lower(), stat.st_size, stat.st_mtime_ns)
+
+
+def _signer(exe: str) -> str | None:
+    """The publisher a valid Authenticode signature names (lower case), cached per file version."""
+    key = _file_key(exe)
+    if key is None:
+        return None
+    if key not in _signer_cache:
+        script = ("$s = Get-AuthenticodeSignature -LiteralPath $env:SQ_FILE; "
+                  "if ($s.Status -eq 'Valid') { $s.SignerCertificate.GetNameInfo('SimpleName', $false) }")
+        try:
+            result = subprocess.run(
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                capture_output=True, text=True, timeout=30, env={**os.environ, "SQ_FILE": exe},
+                creationflags=0x08000000,  # CREATE_NO_WINDOW
+            )
+            _signer_cache[key] = result.stdout.strip().lower() or None
+        except (OSError, subprocess.SubprocessError):
+            return None  # try again next time
+    return _signer_cache[key]
+
+
+def _sha256(path: str) -> str | None:
+    key = _file_key(path)
+    if key is None:
+        return None
+    if key not in _sha_cache:
+        digest = hashlib.sha256()
+        try:
+            with open(path, "rb") as handle:
+                for block in iter(lambda: handle.read(1024 * 1024), b""):
+                    digest.update(block)
+        except OSError:
+            return None
+        _sha_cache[key] = digest.hexdigest()
+    return _sha_cache[key]
+
+
+def _is_this_agent(exe: str) -> bool:
+    from .installer import installed_exe  # noqa: PLC0415 (installer imports this module)
+
+    mine = _sha256(str(installed_exe()))
+    return mine is not None and _sha256(exe) == mine
 
 
 def is_human_process(proc: psutil.Process) -> bool:
@@ -84,11 +200,11 @@ def enforce(processes: dict, kill: bool = True) -> list[str]:
     rules = for_platform(processes)
     closed = []
     me = os.getpid()
-    for proc in psutil.process_iter(["pid", "name", "username"]):
+    for proc in psutil.process_iter(["pid", "name", "username", "exe"]):
         try:
             if proc.info["pid"] == me or not proc.info["name"]:
                 continue
-            if should_close(proc.info["name"], rules) and is_human_process(proc):
+            if is_human_process(proc) and should_close(proc.info["name"], rules, proc.info.get("exe")):
                 if kill:
                     proc.kill()
                 closed.append(proc.info["name"])

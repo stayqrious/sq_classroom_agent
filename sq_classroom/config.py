@@ -19,10 +19,11 @@ PUBLIC_KEY_HEX = os.environ.get("SQ_CLASSROOM_PUBLIC_KEY", "")
 
 
 # Automatic updates of the agent itself (sq_classroom/updater.py). CI publishes each new version,
-# with a signed manifest (latest.json), as a release of the public repository below. The public
+# with a signed manifest (latest.json), as a release of this repository, which must be public so
+# laptops can download it. The public
 # key that checks the signature is embedded at build time from the UPDATE_SIGNING_KEY GitHub
 # secret (sq_classroom/build_keys.py, not in git); a build without it never updates itself.
-RELEASES_REPO = "stayqrious/sq_classroom_releases"
+RELEASES_REPO = "stayqrious/sq_classroom_agent"
 DEFAULT_UPDATE_URL = f"https://github.com/{RELEASES_REPO}/releases/latest/download/latest.json"
 UPDATE_URL = os.environ.get("SQ_CLASSROOM_UPDATE_URL", DEFAULT_UPDATE_URL)
 try:

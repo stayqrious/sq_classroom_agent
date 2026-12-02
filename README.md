@@ -121,6 +121,20 @@ never closed: see `ESSENTIALS` in [`sq_classroom/processes.py`](sq_classroom/pro
 To allow another app, add its process name (as Task Manager's **Details** tab shows it, e.g.
 `zoom.exe`) to `processes.windows.allow` in `site/policy.json`, bump `version` and merge.
 
+**Names alone aren't trusted**, since a student could rename a game to `chrome.exe` or
+`explorer.exe`. An allowed name is kept only if the program is genuine:
+
+| Program | Kept only if |
+|---|---|
+| Windows' own processes | it runs from Windows' protected folders (or Defender's) |
+| Chrome | it runs from Program Files, or is signed by Google (Chrome installed for one user) |
+| Other allowed apps | it runs from Program Files, or is signed by the publisher in the entry |
+| StayQrious setup file | it is the same file as the installed agent |
+
+For an app that installs into the user's own folder (Zoom, for example), name its publisher as
+the signature shows it (file Properties → Digital Signatures):
+`"zoom.exe@Zoom Video Communications, Inc."`.
+
 Before rolling out, run `sq-classroom status` on a typical student laptop: its
 `would_close_in_class` list shows every running program that class hours would close. Laptop
 makers' helpers (brightness keys, audio panels) may show up there; add any that are needed.
@@ -181,11 +195,10 @@ Installed laptops update themselves. To release a new version:
 CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the tests, builds the Windows
 setup file, both Mac builds and the Mac .pkg, installs and tests each on real Windows, Apple
 Silicon Mac and Intel Mac runners (including a real self-update and a rollback), and, because the
-version number is new, publishes a release of the public repository
-[`stayqrious/sq_classroom_releases`](https://github.com/stayqrious/sq_classroom_releases) with the
+version number is new, publishes a release of this repository (its **Releases** page) with the
 files and a signed `latest.json`. Merging without a new version number publishes nothing.
 
-Families download from that repository's Releases page. Installed laptops (from the first build
+Families download from the Releases page. Installed laptops (from the first build
 with the updater onwards) then update themselves:
 
 1. Every 15 minutes, **outside class hours only**, the agent reads `latest.json` and checks its
@@ -210,18 +223,17 @@ A laptop that is in a 10% rollout stays in when it's raised to 50%.
 
 ### One-time setup
 
-1. **Create the public releases repository** `stayqrious/sq_classroom_releases` on GitHub, with
-   a README (a release needs at least one commit). It holds only the built files, no code.
-2. **Create a token that may publish there:** GitHub → Settings → Developer settings →
-   Fine-grained tokens → Generate new token. Resource owner `stayqrious`; Repository access:
-   *Only select repositories* → `sq_classroom_releases`; Permissions → Repository → **Contents:
-   Read and write**. Note its expiry date: publishing stops when it expires until it's replaced.
-3. **Create the update signing key:** run `openssl rand -hex 32` (macOS, or Git Bash on
+1. **Make this repository public** (Settings → General → Danger Zone → Change visibility), so
+   laptops can download releases without signing in. It contains no secrets: the signing key
+   lives only in GitHub's secrets. Keep "Require approval for first-time contributors" on
+   under Settings → Actions, so outsiders' pull requests don't run CI unreviewed.
+2. **Create the update signing key:** run `openssl rand -hex 32` (macOS, or Git Bash on
    Windows) and keep the output somewhere safe, e.g. a password manager. Whoever has it can push
    software to every laptop.
-4. **Add both as secrets of this repository:** Settings → Secrets and variables → Actions → New
-   repository secret: `RELEASES_TOKEN` (step 2) and `UPDATE_SIGNING_KEY` (step 3).
-5. **Merge to `main` once** so CI builds with the key and publishes the current version, then
+3. **Add it as a secret:** Settings → Secrets and variables → Actions → New repository secret,
+   named `UPDATE_SIGNING_KEY`. CI publishes releases with GitHub's own token; nothing else is
+   needed.
+4. **Merge to `main` once** so CI builds with the key and publishes the current version, then
    install that build on each laptop by hand. Builds made before the key existed can't update
    themselves; every later update is automatic.
 
