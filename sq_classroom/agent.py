@@ -20,12 +20,14 @@ class Agent:
         clock: Clock,
         enforce_processes: Callable[[dict], list[str]] = processes.enforce,
         monotonic: Callable[[], float] = time.monotonic,
+        updater=None,
     ):
         self.store = store
         self.chrome = chrome
         self.clock = clock
         self.enforce_processes = enforce_processes
         self.monotonic = monotonic
+        self.updater = updater
         self.policy: dict | None = None
         self.source = ""
         self._last_refresh = float("-inf")
@@ -59,6 +61,9 @@ class Agent:
             log.info("class hours %s", "started" if active else "not active")
             self._was_active = active
 
+        if self.updater is not None:
+            self.updater.report_healthy_if_due()
+
         if active:
             if self.chrome.apply(self.policy["chrome"]):
                 log.info("Chrome policy applied")
@@ -69,10 +74,22 @@ class Agent:
 
         if self.chrome.clear(self.policy["chrome"]):
             log.info("Chrome policy removed")
+        self._check_for_update()  # only outside class hours, so class is never interrupted
         if now is None:
             return config.IDLE_TICK_MAX_SECONDS
         until = schedule.seconds_until_change(self.policy["schedule"], now)
         return max(1.0, min(config.IDLE_TICK_MAX_SECONDS, until if until is not None else config.IDLE_TICK_MAX_SECONDS))
+
+    def _check_for_update(self) -> None:
+        if self.updater is None:
+            return
+        try:
+            message = self.updater.check_if_due()
+        except Exception as exc:  # a failed check never stops the agent; it tries again later
+            log.warning("update check failed: %s", exc)
+            return
+        if message:
+            log.info(message)
 
     def run_forever(self, sleep: Callable[[float], None] = time.sleep) -> None:
         while True:

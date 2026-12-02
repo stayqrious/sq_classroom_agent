@@ -6,6 +6,8 @@ status     print the policy in use and whether class hours are active
 run        the service loop (what the installed service runs)
 cleanup    remove the Chrome policy this agent wrote, without uninstalling
 
+(update-helper is started by the agent itself to install a new version; see updater.py.)
+
 On Windows, starting the executable with no arguments (a double-click) opens the
 setup dialog instead.
 """
@@ -16,24 +18,24 @@ import logging
 import logging.handlers
 import sys
 
-from . import __version__, config, installer, processes, schedule
+from pathlib import Path
+
+from . import __version__, config, installer, processes, schedule, updater
 from .agent import Agent
 from .chrome_policy import backend_for_platform
 from .policy import PolicyStore, http_fetcher
 from .trusted_time import Clock
 
-COMMANDS = ["run", "status", "cleanup", "install", "uninstall"]
+COMMANDS = ["run", "status", "cleanup", "install", "uninstall", "update-helper"]
 
 
-def _setup_logging(verbose: bool, to_file: bool) -> None:
+def _setup_logging(verbose: bool, log_file: Path | None) -> None:
     handlers: list[logging.Handler] = [logging.StreamHandler(sys.stderr)]
-    if to_file:
+    if log_file:
         try:
-            config.data_dir().mkdir(parents=True, exist_ok=True)
+            log_file.parent.mkdir(parents=True, exist_ok=True)
             handlers.append(
-                logging.handlers.RotatingFileHandler(
-                    config.data_dir() / "agent.log", maxBytes=1_000_000, backupCount=3, encoding="utf-8"
-                )
+                logging.handlers.RotatingFileHandler(log_file, maxBytes=1_000_000, backupCount=3, encoding="utf-8")
             )
         except OSError:
             pass
@@ -95,11 +97,24 @@ def main(argv=None) -> int:
     parser.add_argument("--yes", action="store_true", help="do not ask for confirmation")
     parser.add_argument("--policy-url", help="use this policy instead of the published one (for tests); "
                         "install passes it on to the service")
+    parser.add_argument("--update-url", help="check this update manifest instead of the published one (tests)")
+    parser.add_argument("--update-key", help="public key for --update-url's signature (tests)")
+    parser.add_argument("--new", help=argparse.SUPPRESS)  # update-helper: the downloaded new version
+    parser.add_argument("--new-version", help=argparse.SUPPRESS)
+    parser.add_argument("--nonce", help=argparse.SUPPRESS)
     parser.add_argument("--version", action="version", version=__version__)
     args = parser.parse_args(argv)
     if args.policy_url:
         config.POLICY_URL = args.policy_url
-    _setup_logging(args.verbose, to_file=args.command == "run")
+    if args.update_url:
+        config.UPDATE_URL = args.update_url
+    if args.update_key:
+        config.UPDATE_PUBLIC_KEY_HEX = args.update_key
+    log_file = {"run": config.data_dir() / "agent.log", "update-helper": updater.updates_dir() / "update.log"}
+    _setup_logging(args.verbose, log_file.get(args.command))
+
+    if args.command == "update-helper":
+        return 0 if updater.run_helper(Path(args.new), args.new_version, args.nonce) else 1
 
     if args.command in ("install", "uninstall"):
         return _install_or_uninstall(args)
@@ -128,11 +143,13 @@ def main(argv=None) -> int:
             "schedule": policy["schedule"],
             "would_close_in_class": processes.would_close(policy["processes"]),
             "installed": installer.installed_exe().exists(),
+            "agent_version": __version__,
+            "updates": updater.status(),
         }, indent=2))
         return 0
 
     logging.getLogger(__name__).info("sq-classroom %s starting", __version__)
-    Agent(store, chrome, clock).run_forever()
+    Agent(store, chrome, clock, updater=updater.Updater()).run_forever()
     return 0
 
 

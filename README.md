@@ -171,19 +171,59 @@ For extra assurance, build the agent with a public key from
 policies: sign with `python tools/sign_policy.py sign policy.json --key <key> > site/policy.json`.
 Keep the private key out of the repository.
 
-## Releasing
+## Releasing and automatic updates
 
-Bump `__version__` in [`sq_classroom/__init__.py`](sq_classroom/__init__.py), merge to `main`, then
-tag it:
+Installed laptops update themselves. To release a new version:
 
-```sh
-git tag v0.1.0 && git push origin v0.1.0
-```
+1. Raise `__version__` in [`sq_classroom/__init__.py`](sq_classroom/__init__.py), e.g. `0.1.0` → `0.1.1`.
+2. Merge to `main`.
 
 CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the tests, builds the Windows
-setup file, both Mac builds and the Mac .pkg, installs and uninstalls each one on real Windows,
-Apple Silicon Mac and Intel Mac runners, and publishes a GitHub Release with the files and install instructions. It refuses to publish if
-the tag doesn't match `__version__`.
+setup file, both Mac builds and the Mac .pkg, installs and tests each on real Windows, Apple
+Silicon Mac and Intel Mac runners (including a real self-update and a rollback), and, because the
+version number is new, publishes a release of the public repository
+[`stayqrious/sq_classroom_releases`](https://github.com/stayqrious/sq_classroom_releases) with the
+files and a signed `latest.json`. Merging without a new version number publishes nothing.
+
+Families download from that repository's Releases page. Installed laptops (from the first build
+with the updater onwards) then update themselves:
+
+1. Every 15 minutes, **outside class hours only**, the agent reads `latest.json` and checks its
+   signature against the public key built into it. It ignores anything not signed with
+   `UPDATE_SIGNING_KEY`.
+2. If the version is newer, hasn't failed on this laptop before, and the laptop is in the
+   rollout share, it downloads the file for its OS and chip and checks its SHA-256 against the
+   signed manifest.
+3. It starts an update helper: a copy of the current version. The helper runs the new file's
+   `install` (the same in-place upgrade as a manual reinstall), then waits up to 5 minutes for
+   the new agent to report that it has run fine for 30 seconds.
+4. If it does, done. If it doesn't, the helper reinstalls the previous version and records the
+   new one as failed on this laptop, so it isn't tried again. Publish a higher version to fix it.
+
+Files the agent downloads itself get no SmartScreen or Gatekeeper prompt. The helper's log is
+`updates/update.log` in the install folder; `sq-classroom status` shows the update state.
+
+**Gradual rollout:** set the repository variable `UPDATE_ROLLOUT_PERCENT` (e.g. `10`) before
+merging, so only that share of laptops takes the new version. Raise it later, without a new
+build, with **Actions → Rollout → Run workflow** ([`rollout.yml`](.github/workflows/rollout.yml)).
+A laptop that is in a 10% rollout stays in when it's raised to 50%.
+
+### One-time setup
+
+1. **Create the public releases repository** `stayqrious/sq_classroom_releases` on GitHub, with
+   a README (a release needs at least one commit). It holds only the built files, no code.
+2. **Create a token that may publish there:** GitHub → Settings → Developer settings →
+   Fine-grained tokens → Generate new token. Resource owner `stayqrious`; Repository access:
+   *Only select repositories* → `sq_classroom_releases`; Permissions → Repository → **Contents:
+   Read and write**. Note its expiry date: publishing stops when it expires until it's replaced.
+3. **Create the update signing key:** run `openssl rand -hex 32` (macOS, or Git Bash on
+   Windows) and keep the output somewhere safe, e.g. a password manager. Whoever has it can push
+   software to every laptop.
+4. **Add both as secrets of this repository:** Settings → Secrets and variables → Actions → New
+   repository secret: `RELEASES_TOKEN` (step 2) and `UPDATE_SIGNING_KEY` (step 3).
+5. **Merge to `main` once** so CI builds with the key and publishes the current version, then
+   install that build on each laptop by hand. Builds made before the key existed can't update
+   themselves; every later update is automatic.
 
 ## Building
 

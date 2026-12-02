@@ -1,6 +1,7 @@
 """Automatic updates of the agent itself.
 
-CI publishes a signed manifest, ``latest.json``, next to the new files:
+CI publishes each new version as a release of the public releases repository
+(config.RELEASES_REPO), with a signed manifest, ``latest.json``, next to the files:
 
     {"version": "0.1.1", "rollout_percent": 100,
      "files": {"windows": {"url": ..., "sha256": ..., "size": ...},
@@ -17,6 +18,7 @@ Everything lives in ``<install folder>/updates``, which only administrators can 
 which reinstalling doesn't reset.
 """
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -205,7 +207,7 @@ class Updater:
     def helper_running(self) -> bool:
         try:
             pid = int((self.directory / "helper.pid").read_text())
-            return psutil.pid_exists(pid) and Path(psutil.Process(pid).exe()).name == HELPER_NAME
+            return "update-helper" in psutil.Process(pid).cmdline()
         except (OSError, ValueError, psutil.Error):
             return False
 
@@ -245,12 +247,30 @@ class Updater:
         return f"started the update to {version}"
 
 
+def status() -> dict:
+    """For ``sq-classroom status``."""
+    state = State(updates_dir() / "state.json")
+    return {
+        "enabled": bool(config.UPDATE_URL and config.UPDATE_PUBLIC_KEY_HEX and installer.IS_COMPILED),
+        "source": config.UPDATE_URL,
+        "last_installed_by_update": None if state.applied == "0" else state.applied,
+        "failed": state.failed,
+    }
+
+
 def run_helper(new: Path, version: str, nonce: str, directory: Path | None = None,
                run: Callable[[list[str]], int] | None = None, sleep: Callable[[float], None] = time.sleep,
                monotonic: Callable[[], float] = time.monotonic) -> bool:
     """The update helper: install ``new``; if it doesn't come up working, reinstall this version."""
     directory = directory or updates_dir()
-    run = run or (lambda args: subprocess.run(args, capture_output=True).returncode)
+    def default_run(args: list[str]) -> int:
+        try:
+            return subprocess.run(args, capture_output=True, timeout=600).returncode
+        except subprocess.TimeoutExpired:
+            log.error("%s took too long", args[0])
+            return 1
+
+    run = run or default_run
     extra = installer.service_arguments()[1:]
     me = installer.current_exe()
     (directory / "helper.pid").write_text(str(os.getpid()))
@@ -259,6 +279,8 @@ def run_helper(new: Path, version: str, nonce: str, directory: Path | None = Non
         log.info("installing version %s", version)
         try:
             ok = run([str(new), "install", *extra]) == 0
+            if not ok:
+                log.error("the new version's install failed")
         except OSError as exc:
             log.error("could not run the new version: %s", exc)
             ok = False
@@ -283,6 +305,6 @@ def run_helper(new: Path, version: str, nonce: str, directory: Path | None = Non
         state.save()
         return ok
     finally:
-        for name in ("expect", "healthy", "helper.pid"):
-            (directory / name).unlink(missing_ok=True)
-        Path(new).unlink(missing_ok=True)
+        for path in (directory / "expect", directory / "healthy", directory / "helper.pid", Path(new)):
+            with contextlib.suppress(OSError):
+                path.unlink(missing_ok=True)

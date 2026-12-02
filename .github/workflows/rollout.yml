@@ -1,0 +1,33 @@
+name: Rollout
+
+# Change the share of laptops that update to the latest published version, without a new
+# release: Actions > Rollout > Run workflow. Raising it keeps the laptops that already have it.
+on:
+  workflow_dispatch:
+    inputs:
+      percent:
+        description: "Share of laptops that take the latest version (0-100)"
+        required: true
+        default: "100"
+
+jobs:
+  rollout:
+    runs-on: ubuntu-latest
+    env:
+      RELEASES_REPO: stayqrious/sq_classroom_releases
+      UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+      GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -e .
+      - name: Re-sign the manifest with the new share and replace it
+        env:
+          PERCENT: ${{ inputs.percent }}
+        run: |
+          version=$(python tools/publish_update.py rollout --percent "$PERCENT" --out latest.json \
+            --url "https://github.com/$RELEASES_REPO/releases/latest/download/latest.json")
+          gh release upload "v$version" latest.json --clobber --repo "$RELEASES_REPO"
+          echo "Version $version now goes to $PERCENT% of laptops"

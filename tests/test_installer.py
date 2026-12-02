@@ -111,3 +111,9 @@ def test_a_policy_url_given_at_install_is_passed_to_the_service(monkeypatch):
     assert plist["ProgramArguments"] == ["/x", "run", "--policy-url", "file:///C:/Program Data/ci policy.json"]
     monkeypatch.setattr(installer.config, "POLICY_URL", "https://example.com/a%20b.json")
     assert "ExecStart=/x run --policy-url https://example.com/a%%20b.json" in installer.linux_unit(Path("/x"))
+
+
+def test_update_source_given_at_install_is_passed_to_the_service(monkeypatch):
+    monkeypatch.setattr(installer.config, "UPDATE_URL", "file:///tmp/latest.json")
+    monkeypatch.setattr(installer.config, "UPDATE_PUBLIC_KEY_HEX", "ab" * 32)
+    assert installer.service_arguments() == ["run", "--update-url", "file:///tmp/latest.json", "--update-key", "ab" * 32]

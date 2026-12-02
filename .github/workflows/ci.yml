@@ -37,6 +37,11 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -e '.[dev]'
+      - name: Embed the update signing public key
+        shell: bash
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: python tools/publish_update.py embed-key
       - name: Build single-file executable
         shell: bash
         run: |
@@ -138,6 +143,35 @@ jobs:
           if (Test-Path "$chrome\URLBlocklist") { throw "Chrome policy left behind after reinstalling outside class hours" }
           Write-Host "Leftover Chrome policy removed after reinstalling outside class hours"
 
+          # Self-update, with a test signing key: publish this same build as "9.9.9"; the agent must
+          # install it and report it working. Then publish a broken "9.9.10"; it must go back by itself.
+          $env:UPDATE_SIGNING_KEY = python -c "import secrets; print(secrets.token_hex(32))"
+          $pub = python tools/publish_update.py public-key
+          $site = "$env:RUNNER_TEMP\updates"
+          New-Item -ItemType Directory -Force $site | Out-Null
+          $base = "file:///" + ($site -replace '\\', '/')
+          Copy-Item StayQrious-Classroom-Setup.exe "$site\StayQrious-Classroom-Setup.exe"
+          python tools/publish_update.py manifest --version 9.9.9 --base-url $base --out "$site\latest.json" --file "windows=$site\StayQrious-Classroom-Setup.exe" | Out-Null
+          ./StayQrious-Classroom-Setup.exe install --policy-url "file:///$($policy -replace '\\', '/')" --update-url "$base/latest.json" --update-key $pub
+          if ($LASTEXITCODE -ne 0) { throw "install with a test update source failed" }
+          $state = "$dir\updates\state.json"
+          function UpdateState { if (Test-Path $state) { Get-Content $state | ConvertFrom-Json } }
+          for ($i = 0; $i -lt 300 -and (UpdateState).applied -ne "9.9.9"; $i++) { Start-Sleep 1 }
+          Get-Content "$dir\updates\update.log" -ErrorAction SilentlyContinue
+          if ((UpdateState).applied -ne "9.9.9") { throw "the agent did not update itself to 9.9.9" }
+          Write-Host "Updated itself to 9.9.9 in $i seconds"
+
+          Set-Content "$site\broken.exe" "not a program"
+          python tools/publish_update.py manifest --version 9.9.10 --base-url $base --out "$site\latest.json" --file "windows=$site\broken.exe" | Out-Null
+          taskkill /F /IM sq-classroom.exe | Out-Null  # the task starts it again within a minute; it checks at startup
+          for ($i = 0; $i -lt 300 -and -not ((UpdateState).failed -contains "9.9.10"); $i++) { Start-Sleep 1 }
+          Get-Content "$dir\updates\update.log" -ErrorAction SilentlyContinue
+          if (-not ((UpdateState).failed -contains "9.9.10")) { throw "the broken update was not rolled back" }
+          for ($i = 0; $i -lt 90 -and -not (Get-Process sq-classroom -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+          if (-not (Get-Process sq-classroom -ErrorAction SilentlyContinue)) { throw "the agent is not running after the rollback" }
+          Remove-Item Env:UPDATE_SIGNING_KEY
+          Write-Host "Broken update rolled back; the previous version is running"
+
           # Uninstall from the installed copy, as Settings > Apps does (the exe deletes itself).
           & "$dir\sq-classroom.exe" uninstall
           if ($LASTEXITCODE -ne 0) { throw "uninstall failed" }
@@ -184,6 +218,32 @@ jobs:
           sudo date -f %s "$((real + 2))" > /dev/null
           echo "agent's time minus real time: $((agent - real)) s (the clock had been moved 3 hours ahead)"
           [ $((agent - real)) -gt -60 ] && [ $((agent - real)) -lt 60 ]
+
+          # Self-update, with a test signing key: publish this same build as "9.9.9"; the agent must
+          # install it and report it working. Then publish a broken "9.9.10"; it must go back by itself.
+          export UPDATE_SIGNING_KEY=$(python -c "import secrets; print(secrets.token_hex(32))")
+          pub=$(python tools/publish_update.py public-key)
+          site="$RUNNER_TEMP/updates"; mkdir -p "$site"; cp ${{ matrix.asset }} "$site/agent"
+          if [ "$(uname -m)" = arm64 ]; then chip=macos-arm64; else chip=macos-x86_64; fi
+          python tools/publish_update.py manifest --version 9.9.9 --base-url "file://$site" --out "$site/latest.json" --file "$chip=$site/agent" > /dev/null
+          python tools/ci_policy.py "$RUNNER_TEMP/ci-policy.json" sqcitarget --no-class
+          sudo ./${{ matrix.asset }} install --policy-url "file://$RUNNER_TEMP/ci-policy.json" --update-url "file://$site/latest.json" --update-key "$pub"
+          state=/Library/StayQrious/Classroom/updates/state.json
+          for i in $(seq 300); do sudo grep -q '"applied": "9.9.9"' "$state" 2>/dev/null && break; sleep 1; done
+          sudo cat /Library/StayQrious/Classroom/updates/update.log || true
+          sudo grep -q '"applied": "9.9.9"' "$state"
+          echo "Updated itself to 9.9.9 in $i seconds"
+
+          printf 'not a program\n' > "$site/broken"; chmod +x "$site/broken"
+          python tools/publish_update.py manifest --version 9.9.10 --base-url "file://$site" --out "$site/latest.json" --file "$chip=$site/broken" > /dev/null
+          sudo launchctl kill SIGKILL system/com.stayqrious.classroom  # launchd starts it again; it checks at startup
+          for i in $(seq 300); do sudo grep -q '"9.9.10"' "$state" 2>/dev/null && break; sleep 1; done
+          sudo cat /Library/StayQrious/Classroom/updates/update.log || true
+          sudo cat "$state"; sudo grep -q '"failed": \["9.9.10"\]' "$state"
+          for i in $(seq 90); do [ -n "$(agent_pid)" ] && break; sleep 1; done
+          [ -n "$(agent_pid)" ]
+          unset UPDATE_SIGNING_KEY
+          echo "Broken update rolled back; the previous version is running"
           sudo /Library/StayQrious/Classroom/sq-classroom uninstall
           test ! -e /Library/StayQrious
           test ! -e /Library/LaunchDaemons/com.stayqrious.classroom.plist
@@ -235,28 +295,51 @@ jobs:
           test ! -e /Library/LaunchDaemons/com.stayqrious.classroom.plist
           echo "macOS .pkg install/uninstall OK on $(uname -m)"
 
-  release:
-    if: startsWith(github.ref, 'refs/tags/v')
+  publish-update:
+    # A new version number on main: publish it as a release of the public releases repository,
+    # where laptops update themselves from (and families download it).
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [build, macos-pkg-test]
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    env:
+      RELEASES_REPO: stayqrious/sq_classroom_releases
+      UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+      GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
     steps:
       - uses: actions/checkout@v5
-      - name: Check the tag matches the version in the code
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -e .
+      - name: Is this version new?
+        id: check
         run: |
-          version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' sq_classroom/__init__.py)
-          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "Tag $GITHUB_REF_NAME does not match __version__ $version"; exit 1
+          if [ -z "$UPDATE_SIGNING_KEY" ] || [ -z "$GH_TOKEN" ]; then
+            echo "::warning::UPDATE_SIGNING_KEY or RELEASES_TOKEN is not set; nothing is published"
+            echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
+          version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' sq_classroom/__init__.py)
+          new=$(python tools/publish_update.py is-new --version "$version" \
+            --url "https://github.com/$RELEASES_REPO/releases/latest/download/latest.json")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "publish=$new" >> "$GITHUB_OUTPUT"
+          echo "Version $version new: $new"
       - uses: actions/download-artifact@v4
+        if: steps.check.outputs.publish == 'true'
         with:
           path: dist
           merge-multiple: true
       - name: Publish the release
+        if: steps.check.outputs.publish == 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.check.outputs.version }}
+          UPDATE_ROLLOUT_PERCENT: ${{ vars.UPDATE_ROLLOUT_PERCENT }}
         run: |
+          python tools/publish_update.py manifest --version "$VERSION" --out dist/latest.json \
+            --base-url "https://github.com/$RELEASES_REPO/releases/download/v$VERSION" \
+            --file windows=dist/StayQrious-Classroom-Setup.exe \
+            --file macos-arm64=dist/StayQrious-Classroom-macOS-AppleSilicon \
+            --file macos-x86_64=dist/StayQrious-Classroom-macOS-Intel
           cat > notes.md <<'NOTES'
           ## Install
 
@@ -264,16 +347,16 @@ jobs:
           approve the Windows admin prompt. To remove it: Settings > Apps > Installed apps >
           StayQrious Classroom > Uninstall.
 
-          **macOS (Intel and Apple Silicon):** download `StayQrious-Classroom-macOS.pkg` and
-          double-click it, then follow the installer and enter an administrator password. It installs
-          the right build for the Mac. To remove it, in Terminal:
-          `sudo /Library/StayQrious/Classroom/sq-classroom uninstall`
+          **Mac (Intel and Apple Silicon):** download `StayQrious-Classroom-macOS.pkg` and
+          double-click it, then follow the installer and enter an administrator password. To remove
+          it, in Terminal: `sudo /Library/StayQrious/Classroom/sq-classroom uninstall`
 
-          (For installing from Terminal instead: `StayQrious-Classroom-macOS-AppleSilicon` or
-          `StayQrious-Classroom-macOS-Intel`, then `sudo ./<file> install`.)
+          Installed laptops update themselves to this version outside class hours.
 
           These builds are not code-signed yet, so Windows SmartScreen ("More info" > "Run anyway")
           warns before running them, and macOS refuses to open the .pkg at first: open System
           Settings > Privacy & Security and click "Open Anyway".
           NOTES
-          gh release create "$GITHUB_REF_NAME" dist/* --title "StayQrious Classroom $GITHUB_REF_NAME" --notes-file notes.md
+          gh release create "v$VERSION" --repo "$RELEASES_REPO" --title "StayQrious Classroom $VERSION" \
+            --notes-file notes.md dist/StayQrious-Classroom-Setup.exe dist/StayQrious-Classroom-macOS.pkg \
+            dist/StayQrious-Classroom-macOS-AppleSilicon dist/StayQrious-Classroom-macOS-Intel dist/latest.json

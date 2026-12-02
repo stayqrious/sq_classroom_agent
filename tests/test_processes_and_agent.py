@@ -94,6 +94,38 @@ def test_unknown_time_applies_class_rules_and_keeps_asking_the_server():
     assert store.loads == 2  # retried after 30 s, not the usual minute
 
 
+class FakeUpdater:
+    def __init__(self):
+        self.checks = self.health_reports = 0
+
+    def check_if_due(self):
+        self.checks += 1
+        return None
+
+    def report_healthy_if_due(self):
+        self.health_reports += 1
+
+
+def test_updates_are_checked_only_outside_class_hours():
+    for local_time, expected_checks in ((dt.datetime(2026, 11, 12, 10, 0), 0), (dt.datetime(2026, 11, 12, 18, 0), 1)):
+        agent, *_ = make_agent(local_time)
+        agent.updater = FakeUpdater()
+        agent.tick()
+        assert agent.updater.checks == expected_checks
+        assert agent.updater.health_reports == 1  # a new version reports it works, in class or not
+
+
+def test_a_failing_update_check_never_stops_the_agent():
+    agent, *_ = make_agent(dt.datetime(2026, 11, 12, 18, 0))
+
+    class Broken(FakeUpdater):
+        def check_if_due(self):
+            raise OSError("no network")
+
+    agent.updater = Broken()
+    agent.tick()  # no exception
+
+
 class FakeProc:
     def __init__(self, uid=None, username=None):
         self._uid = uid
