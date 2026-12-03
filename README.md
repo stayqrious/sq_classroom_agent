@@ -198,6 +198,11 @@ Silicon Mac and Intel Mac runners (including a real self-update and a rollback),
 version number is new, publishes a release of this repository (its **Releases** page) with the
 files and a signed `latest.json`. Merging without a new version number publishes nothing.
 
+To check that updates work, run **Check updates of the published release** from the Actions tab.
+It installs the files on the Releases page on Windows, an Intel Mac and an Apple Silicon Mac, and
+checks that each accepts an update signed with the real key and refuses one signed with any other.
+It publishes nothing.
+
 Builds of any other branch (the CI run's **Artifacts**) are dev builds: their version has a
 `-dev.<run number>` suffix, e.g. `0.1.0-dev.45`, shown by `--version`, `status`, Settings > Apps
 and the Mac installer. They are never published, and are built without the update key, so a dev
