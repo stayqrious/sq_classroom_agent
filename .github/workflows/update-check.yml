@@ -1,0 +1,129 @@
+name: Check updates of the published release
+
+# Installs the release laptops have (the files on the Releases page, not a fresh build) and checks
+# that it updates itself with the key built into it: an update signed with the real signing key
+# is installed, and one signed with any other key is refused. Run it from the Actions tab.
+on:
+  workflow_dispatch:
+  push:
+    paths: [".github/workflows/update-check.yml"]
+
+jobs:
+  update-check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            asset: StayQrious-Classroom-Setup.exe
+            key: windows
+          - os: macos-15-intel
+            asset: StayQrious-Classroom-macOS-Intel
+            key: macos-x86_64
+          - os: macos-latest
+            asset: StayQrious-Classroom-macOS-AppleSilicon
+            key: macos-arm64
+    runs-on: ${{ matrix.os }}
+    env:
+      RELEASES: https://github.com/${{ github.repository }}/releases/latest/download
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -e .
+      - name: Download the published release
+        shell: bash
+        run: |
+          curl -fsSL -o published "$RELEASES/${{ matrix.asset }}"
+          curl -fsSL -o latest.json "$RELEASES/latest.json"
+          python - <<'EOF'
+          import base64, hashlib, json
+          manifest = json.loads(base64.b64decode(json.load(open("latest.json"))["payload"]))
+          expected = manifest["files"]["${{ matrix.key }}"]["sha256"]
+          actual = hashlib.sha256(open("published", "rb").read()).hexdigest()
+          assert actual == expected, "the published file doesn't match latest.json"
+          print("Published version", manifest["version"], "downloaded; SHA-256 matches latest.json")
+          EOF
+
+      - name: Check updates (Windows)
+        if: runner.os == 'Windows'
+        env:
+          REAL_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          if (-not $env:REAL_KEY) { throw "UPDATE_SIGNING_KEY is not set" }
+          $dir = "$env:ProgramFiles\StayQrious\Classroom"
+          $log = "$env:ProgramData\StayQrious\Classroom\agent.log"
+          $state = "$dir\updates\state.json"
+          function UpdateState { if (Test-Path $state) { Get-Content $state | ConvertFrom-Json } }
+          Copy-Item published installer.exe
+          $policy = "$env:RUNNER_TEMP\ci-policy.json"
+          python tools/ci_policy.py $policy sqcitarget --no-class
+          $site = "$env:RUNNER_TEMP\updates"
+          New-Item -ItemType Directory -Force $site | Out-Null
+          $base = "file:///" + ($site -replace '\\', '/')
+          Copy-Item published "$site\agent.exe"
+
+          # 1. An update signed with some other key: the published agent must refuse it.
+          $env:UPDATE_SIGNING_KEY = python -c "import secrets; print(secrets.token_hex(32))"
+          python tools/publish_update.py manifest --version 9.9.9 --base-url $base --out "$site\latest.json" --file "windows=$site\agent.exe" | Out-Null
+          ./installer.exe install --policy-url "file:///$($policy -replace '\\', '/')" --update-url "$base/latest.json"
+          if ($LASTEXITCODE -ne 0) { throw "installing the published release failed" }
+          & "$dir\sq-classroom.exe" --version
+          for ($i = 0; $i -lt 120 -and -not (Select-String -Quiet "update check failed" $log -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+          Select-String "update" $log
+          if (-not (Select-String -Quiet "update check failed" $log)) { throw "the agent didn't check for the update" }
+          if ((UpdateState).applied -eq "9.9.9") { throw "an update signed with another key was installed" }
+          Write-Host "Update signed with another key: refused"
+
+          # 2. The same update signed with the real key: it must install it and report it working.
+          $env:UPDATE_SIGNING_KEY = $env:REAL_KEY
+          python tools/publish_update.py manifest --version 9.9.9 --base-url $base --out "$site\latest.json" --file "windows=$site\agent.exe" | Out-Null
+          Remove-Item Env:UPDATE_SIGNING_KEY
+          taskkill /F /IM sq-classroom.exe | Out-Null  # the task starts it again within a minute; it checks at startup
+          $global:LASTEXITCODE = 0
+          for ($i = 0; $i -lt 400 -and (UpdateState).applied -ne "9.9.9"; $i++) { Start-Sleep 1 }
+          Get-Content "$dir\updates\update.log" -ErrorAction SilentlyContinue
+          if ((UpdateState).applied -ne "9.9.9") { throw "the published agent did not update itself" }
+          Write-Host "Update signed with the real key: installed and working after $i seconds"
+          & "$dir\sq-classroom.exe" status | Select-String '"agent_version"|"last_installed_by_update"|"enabled"'
+
+          & "$dir\sq-classroom.exe" uninstall
+          if ($LASTEXITCODE -ne 0) { throw "uninstall failed" }
+
+      - name: Check updates (macOS)
+        if: runner.os == 'macOS'
+        env:
+          REAL_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          set -eu
+          [ -n "$REAL_KEY" ] || { echo "UPDATE_SIGNING_KEY is not set"; exit 1; }
+          agent=/Library/StayQrious/Classroom/sq-classroom
+          log="/Library/Application Support/StayQrious/Classroom/agent.log"
+          state=/Library/StayQrious/Classroom/updates/state.json
+          chmod +x published
+          python tools/ci_policy.py "$RUNNER_TEMP/ci-policy.json" sqcitarget --no-class
+          site="$RUNNER_TEMP/updates"; mkdir -p "$site"; cp published "$site/agent"
+
+          # 1. An update signed with some other key: the published agent must refuse it.
+          UPDATE_SIGNING_KEY=$(python -c "import secrets; print(secrets.token_hex(32))") \
+            python tools/publish_update.py manifest --version 9.9.9 --base-url "file://$site" --out "$site/latest.json" --file "${{ matrix.key }}=$site/agent" > /dev/null
+          sudo ./published install --policy-url "file://$RUNNER_TEMP/ci-policy.json" --update-url "file://$site/latest.json"
+          sudo $agent --version
+          for i in $(seq 120); do sudo grep -q "update check failed" "$log" 2>/dev/null && break; sleep 1; done
+          sudo grep "update" "$log" || true
+          sudo grep -q "update check failed" "$log"
+          if sudo grep -q '"applied": "9.9.9"' "$state" 2>/dev/null; then echo "an update signed with another key was installed"; exit 1; fi
+          echo "Update signed with another key: refused"
+
+          # 2. The same update signed with the real key: it must install it and report it working.
+          UPDATE_SIGNING_KEY="$REAL_KEY" \
+            python tools/publish_update.py manifest --version 9.9.9 --base-url "file://$site" --out "$site/latest.json" --file "${{ matrix.key }}=$site/agent" > /dev/null
+          sudo launchctl kill SIGKILL system/com.stayqrious.classroom  # launchd starts it again; it checks at startup
+          for i in $(seq 400); do sudo grep -q '"applied": "9.9.9"' "$state" 2>/dev/null && break; sleep 1; done
+          sudo cat /Library/StayQrious/Classroom/updates/update.log || true
+          sudo grep -q '"applied": "9.9.9"' "$state"
+          echo "Update signed with the real key: installed and working after $i seconds"
+          sudo $agent status | grep -E '"agent_version"|"last_installed_by_update"|"enabled"'
+
+          sudo $agent uninstall
