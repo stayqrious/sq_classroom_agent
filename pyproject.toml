@@ -1,6 +1,6 @@
 [project]
 name = "sq-classroom"
-version = "0.1.0"
+version = "0.1.1"
 description = "StayQrious classroom agent: class-hours lockdown for Chrome and desktop apps"
 requires-python = ">=3.11"
 dependencies = [
