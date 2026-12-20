@@ -111,6 +111,15 @@ the clock (even with the internet off) changes nothing:
 
 `sq-classroom status` shows `time` and `time_source`.
 
+## Saving work when class starts
+
+Windows and Mac try to display a save reminder within two minutes of class and again
+at the start. Chrome rules start immediately. After a
+20-second grace period the agent requests a normal quit for disallowed apps. Apps still
+disallowed at least 15 seconds after the request can be forcibly closed. Apps opened later
+get the quit period too. Notifications and normal quit depend on the desktop session and
+OS permissions. Save work before class, since unsaved changes can still be lost.
+
 ## Apps on Windows: only the allowlist runs
 
 During class, Windows closes every program the student starts unless its name is in
