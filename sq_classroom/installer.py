@@ -265,10 +265,6 @@ def _windows_install() -> None:
     _run(["schtasks", "/Delete", "/TN", TASK_NAME, "/F"], check=False)
     _stop_running_copies()
     exe = _copy_self()
-    try:  # drop the "downloaded from the internet" mark so SmartScreen leaves the copy alone
-        os.remove(f"{exe}:Zone.Identifier")
-    except OSError:
-        pass
     # Only Administrators and SYSTEM may change the install and data folders; Users may read.
     # (ProgramData otherwise lets standard users create files, e.g. a cached policy they own.)
     data = config.data_dir()
@@ -500,7 +496,9 @@ def windows_setup() -> int:
                     "To remove it, open Settings > Apps > Installed apps.")
         return 0
     if not confirm(f"Install {DISPLAY_NAME} on this PC?\n\nDuring class hours ({class_hours()}) "
-                   "Chrome will open only school websites, and games and other browsers will be closed."):
+                   "Chrome will open only school websites and non-class apps will be closed. "
+                   "Save work before class. Release builds install verified updates automatically "
+                   "outside class hours. You can remove the agent in Settings > Apps."):
         return 1
     if not is_admin():
         if not relaunch_elevated("install --gui"):
