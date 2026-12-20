@@ -195,24 +195,20 @@ def is_human_process(proc: psutil.Process) -> bool:
         return False
 
 
-def enforce(processes: dict, kill: bool = True) -> list[str]:
-    """Close disallowed user processes. Returns the names closed, for logging."""
+def disallowed(processes: dict):
+    """Yield current candidates without changing any process."""
     rules = for_platform(processes)
-    closed = []
     me = os.getpid()
     for proc in psutil.process_iter(["pid", "name", "username", "exe"]):
         try:
             if proc.info["pid"] == me or not proc.info["name"]:
                 continue
             if is_human_process(proc) and should_close(proc.info["name"], rules, proc.info.get("exe")):
-                if kill:
-                    proc.kill()
-                closed.append(proc.info["name"])
+                yield proc
         except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
             continue
-    return closed
 
 
 def would_close(processes: dict) -> list[str]:
     """The user processes that would be closed right now, without closing them."""
-    return sorted(set(enforce(processes, kill=False)), key=str.lower)
+    return sorted({p.info["name"] for p in disallowed(processes)}, key=str.lower)
