@@ -442,7 +442,23 @@ jobs:
           app="/Library/StayQrious/Classroom/StayQrious Classroom.app"
           codesign --verify --strict "$app"
           lipo "$app/Contents/MacOS/Classroom" -verify_arch arm64 x86_64
-          test "$("$app/Contents/MacOS/Classroom" --check)" = denied
+          # Runners can already have access. Never request or change it in CI.
+          if sudo "$app/Contents/MacOS/Classroom" --check; then echo "accepted root"; exit 1; fi
+          if launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
+            cd source
+            sudo /usr/bin/python3 -c 'import sys
+          from pathlib import Path
+          from sq_classroom.screen_permission import _launch
+          reply = _launch(Path(sys.argv[1]), int(sys.argv[2]), "--check")
+          if reply not in (b"granted", b"denied"):
+              sys.exit("Missing or invalid permission check response")' "$app" "$(id -u)"
+            cd ..
+          else
+            case "$("$app/Contents/MacOS/Classroom" --check)" in
+              granted|denied) echo "Preflight succeeded without a desktop" ;;
+              *) echo "Invalid preflight response"; exit 1 ;;
+            esac
+          fi
           sudo launchctl print system/com.stayqrious.classroom | grep -E "state =|program ="
           file /Library/StayQrious/Classroom/sq-classroom | tee /dev/stderr | grep -q "$(uname -m)"  # the build for this Mac
           log="/Library/Application Support/StayQrious/Classroom/agent.log"
