@@ -110,6 +110,7 @@ class OwnedKeysBackend:
 
     def __init__(self, store: KeyValueStore, state_path: Path, journal: Path | None = None):
         self.store = store
+        self._is_registry = isinstance(store, WindowsRegistryStore)
         self.state_path = Path(state_path)  # names only, also understood by previous builds
         self.journal = journal or self.state_path.with_suffix(".restore.json")
 
@@ -141,18 +142,45 @@ class OwnedKeysBackend:
             raise ValueError("Invalid legacy Chrome policy state")
         return {n: {"original": None, "written": self.store.get(n)} for n in names}
 
+    def _set(self, records: dict, name: str, current, value) -> None:
+        if not self._is_registry:
+            self.store.set(name, value)
+            return
+        # Only the key being replaced can be partially written. Checkpoint it before
+        # deletion, including when putting back the original after an interruption.
+        row = records[name]
+        row.update(written=current, pending=value)
+        self._save(self.journal, records)
+        self.store.set(name, value)
+        row["written"] = row.pop("pending")
+
+    def _matches_write(self, row: dict, current) -> bool:
+        if current == row["written"]:
+            return True
+        if "pending" not in row:
+            return False
+        target = row["pending"]
+        if current == target:
+            return True
+        # Windows deletes the key, then creates an empty list and fills it in order.
+        # The Mac plist is replaced atomically, so a prefix there is an external edit.
+        return self._is_registry and (
+            current is None
+            or (isinstance(current, list) and isinstance(target, list) and current == target[:len(current)])
+        )
+
     def _restore(self, records: dict, names) -> bool:
         changed = False
         for name in names:
             row = records[name]
             current = self.store.get(name)
             original = row["original"]
-            if current == original or current not in (row["written"], row.get("pending", row["written"])):
+            if current == original or not self._matches_write(row, current):
                 continue  # already restored, or changed by another administrator
             if original is None:
                 self.store.delete(name)
             else:
-                self.store.set(name, original)
+                self._set(records, name, current, original)
             changed = True
         return changed
 
@@ -165,15 +193,16 @@ class OwnedKeysBackend:
             current = self.store.get(name)
             row = records.setdefault(name, {"original": current, "written": current})
             if current != value:
-                writes[name] = value
-                row["pending"] = value
+                writes[name] = (current, value)
+                if not self._is_registry:  # buffered until the single plist flush
+                    row["pending"] = value
         final = {n: {"original": records[n]["original"], "written": v} for n, v in wanted.items()}
         if not writes and not dropped and records == final and self.journal.exists():
             return False
         self._save(self.journal, records)
         changed = self._restore(records, dropped)
-        for name, value in writes.items():
-            self.store.set(name, value)
+        for name, (current, value) in writes.items():
+            self._set(records, name, current, value)
         if changed or writes:
             self.store.flush()
         self._save(self.journal, final)
@@ -240,15 +269,13 @@ class WindowsRegistryStore:
     def get(self, name: str):
         try:
             with self._key(name) as sub:
-                items, index = [], 0
-                while True:
-                    try:
-                        value_name, value, _ = self.w.EnumValue(sub, index)
-                    except OSError:
-                        break
+                # Do not mistake a failed read halfway through for a partial write.
+                items = []
+                _, count, _ = self.w.QueryInfoKey(sub)
+                for index in range(count):
+                    value_name, value, _ = self.w.EnumValue(sub, index)
                     if value_name.isdigit():
                         items.append((int(value_name), value))
-                    index += 1
                 return [value for _, value in sorted(items)]
         except FileNotFoundError:
             pass

@@ -1,8 +1,11 @@
 import json
 import plistlib
+import uuid
+
+import pytest
 
 from sq_classroom import chrome_policy
-from sq_classroom.chrome_policy import LinuxJsonBackend, MacManagedPrefsStore, OwnedKeysBackend
+from sq_classroom.chrome_policy import LinuxJsonBackend, MacManagedPrefsStore, OwnedKeysBackend, WindowsRegistryStore
 
 POLICIES = {"URLBlocklist": ["*"], "URLAllowlist": ["stayqrious.com"], "BrowserGuestModeEnabled": False}
 
@@ -136,8 +139,6 @@ def test_leave_external_edits_at_class_end(tmp_path):
 
 
 def test_partial_apply_recovers_before_image(tmp_path, monkeypatch):
-    import pytest
-
     store = FakeStore({"URLBlocklist": ["school.example"]})
     state = tmp_path / "owned.json"
     with monkeypatch.context() as m:
@@ -146,6 +147,111 @@ def test_partial_apply_recovers_before_image(tmp_path, monkeypatch):
             OwnedKeysBackend(store, state).apply(POLICIES)
     OwnedKeysBackend(store, state).clear()
     assert store.data == {"URLBlocklist": ["school.example"]}
+
+
+class InterruptibleRegistry(FakeStore, WindowsRegistryStore):
+    """Simulate losing power between registry operations, including on non-Windows CI."""
+
+    interrupt_at = None
+
+    def set(self, name, value):
+        if self.interrupt_at is None:
+            return super().set(name, value)
+        count, self.interrupt_at = self.interrupt_at, None
+        self.delete(name)
+        if count >= 0:
+            self.data[name] = value[:count]
+        raise OSError("interrupted registry write")
+
+
+@pytest.mark.parametrize("count", [-1, 0, 1, 2])  # deleted, empty, partial or complete
+@pytest.mark.parametrize("original", [{}, {"URLAllowlist": ["parent.example"]}])
+def test_registry_interrupted_apply_then_cleanup(tmp_path, count, original):
+    store = InterruptibleRegistry(original)
+    state = tmp_path / "owned.json"
+    store.interrupt_at = count
+    with pytest.raises(OSError, match="interrupted"):
+        OwnedKeysBackend(store, state).apply({"URLAllowlist": ["one.example", "two.example"]})
+
+    OwnedKeysBackend(store, state).clear()
+    assert store.data == original
+    assert not OwnedKeysBackend(store, state).clear()
+
+
+@pytest.mark.parametrize("cleanup", ["clear", "drop"])
+def test_registry_interrupted_restore_can_resume(tmp_path, cleanup):
+    original = {"URLBlocklist": ["parent.example", "other.example"]}
+    store = InterruptibleRegistry(original)
+    state = tmp_path / "owned.json"
+    OwnedKeysBackend(store, state).apply({"URLBlocklist": ["*"]})
+    store.interrupt_at = 1
+    with pytest.raises(OSError, match="interrupted"):
+        backend = OwnedKeysBackend(store, state)
+        if cleanup == "clear":
+            backend.clear()
+        else:
+            backend.apply({})
+
+    assert OwnedKeysBackend(store, state).clear()
+    assert store.data == original
+
+
+def test_registry_only_recovers_prefix_of_active_write(tmp_path):
+    store = InterruptibleRegistry({"URLBlocklist": ["parent.example"]})
+    state = tmp_path / "owned.json"
+    rules = {"URLBlocklist": ["one", "two"], "URLAllowlist": ["three", "four"]}
+    store.interrupt_at = 1
+    with pytest.raises(OSError, match="interrupted"):
+        OwnedKeysBackend(store, state).apply(rules)
+    store.data["URLAllowlist"] = ["three"]  # admin edit to a key we never reached
+    OwnedKeysBackend(store, state).clear()
+    assert store.data == {"URLBlocklist": ["parent.example"], "URLAllowlist": ["three"]}
+
+    OwnedKeysBackend(store, state).apply(rules)
+    store.data["URLBlocklist"] = ["one"]  # admin shortened a fully committed list
+    OwnedKeysBackend(store, state).clear()
+    assert store.data == {"URLBlocklist": ["one"], "URLAllowlist": ["three"]}
+
+
+def test_registry_external_edit_after_interruption_survives(tmp_path):
+    store = InterruptibleRegistry({"URLBlocklist": ["parent.example"]})
+    state = tmp_path / "owned.json"
+    store.interrupt_at = 1
+    with pytest.raises(OSError, match="interrupted"):
+        OwnedKeysBackend(store, state).apply({"URLBlocklist": ["one", "two"]})
+    store.data["URLBlocklist"] = ["two"]  # not a prefix of the interrupted write
+    assert not OwnedKeysBackend(store, state).clear()
+    assert store.data == {"URLBlocklist": ["two"]}
+
+
+def test_registry_interruption_on_windows(tmp_path, monkeypatch):
+    winreg = pytest.importorskip("winreg")
+    # Use an isolated key in the test user's hive, even on an elevated runner.
+    monkeypatch.setattr(winreg, "HKEY_LOCAL_MACHINE", winreg.HKEY_CURRENT_USER)
+    store = WindowsRegistryStore(rf"Software\SQClassroomTest-{uuid.uuid4().hex}")
+    state = tmp_path / "owned.json"
+    name = "URLAllowlist"
+    original = ["parent.example", "other.example"]
+    store.set(name, original)
+    try:
+        write = winreg.SetValueEx
+
+        def interrupt(key, entry, *args):
+            if entry == "2":
+                raise OSError("interrupted registry write")
+            write(key, entry, *args)
+
+        with monkeypatch.context() as m:
+            m.setattr(winreg, "SetValueEx", interrupt)
+            with pytest.raises(OSError, match="interrupted"):
+                OwnedKeysBackend(store, state).apply({name: ["one.example", "two.example"]})
+
+        assert store.get(name) == ["one.example"]
+        assert OwnedKeysBackend(store, state).clear()
+        assert store.get(name) == original
+    finally:
+        store.delete(name)
+        winreg.DeleteKeyEx(winreg.HKEY_CURRENT_USER, store.path, store.view)
 
 
 def test_migrate_name_only_state(tmp_path):
