@@ -24,8 +24,8 @@ def setup(tmp_path, monkeypatch):
     return tmp_path
 
 
-@pytest.mark.parametrize("replies", [[b"denied"], [b""], [b"approved", b"denied"],
-                                     [b"approved", b""], [b"approved\ndenied"], [b"granted"]])
+@pytest.mark.parametrize("replies", [[b"denied"], [b""], [b"approved:on", b"denied"],
+                                     [b"approved:on", b""], [b"approved:on\ndenied"], [b"granted"]])
 def test_declining_or_missing_result_stops_setup(setup, monkeypatch, replies):
     monkeypatch.setattr(permission, "_launch", lambda *args: replies.pop(0))
     with pytest.raises(installer.InstallError, match="Screen Recording"):
@@ -36,10 +36,10 @@ def test_declining_or_missing_result_stops_setup(setup, monkeypatch, replies):
 def test_check_from_new_process_in_same_session(setup, monkeypatch):
     events = []
 
-    def launch(app, uid, mode):
+    def launch(app, uid, mode, *args):
         assert app == setup / permission.APP_NAME and uid == 501
         events.append(mode)
-        return {"--request": b"approved", "--check": b"granted"}[mode]
+        return {"--request": b"approved:on", "--check": b"granted"}[mode]
 
     monkeypatch.setattr(permission, "_launch", launch)
     monkeypatch.setattr(installer, "_mac_install", lambda: events.append("installed"))
@@ -50,7 +50,7 @@ def test_check_from_new_process_in_same_session(setup, monkeypatch):
 def test_account_switch_cannot_complete_setup(setup, monkeypatch):
     uids = iter([501, 501, 502])
     monkeypatch.setattr(permission, "_console_uid", lambda: next(uids))
-    monkeypatch.setattr(permission, "_launch", lambda app, uid, mode: b"approved" if mode == "--request" else b"granted")
+    monkeypatch.setattr(permission, "_launch", lambda app, uid, mode, *args: b"approved:on" if mode == "--request" else b"granted")
     with pytest.raises(installer.InstallError):
         installer.install()
 

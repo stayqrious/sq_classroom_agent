@@ -1,10 +1,11 @@
-"""Command line: ``sq-classroom [install|uninstall|status|run|cleanup]``.
+"""Command line: ``sq-classroom [install|uninstall|status|run|cleanup|configure]``.
 
 install    install this executable as a service that starts at boot (needs admin / sudo)
 uninstall  stop and remove it, along with the Chrome policy it wrote
 status     print the policy in use and whether class hours are active
 run        the service loop (what the installed service runs)
 cleanup    remove the Chrome policy this agent wrote, without uninstalling
+configure  view the optional diagnostics choice or change it with --diagnostics on|off
 
 (update-helper is started by the agent itself to install a new version; see updater.py.)
 
@@ -20,13 +21,13 @@ import sys
 
 from pathlib import Path
 
-from . import __version__, config, installer, processes, schedule, updater
+from . import __version__, config, diagnostics, installer, processes, schedule, updater
 from .agent import Agent
 from .chrome_policy import backend_for_platform
 from .policy import PolicyStore, http_fetcher
 from .trusted_time import Clock
 
-COMMANDS = ["run", "status", "cleanup", "install", "uninstall", "update-helper"]
+COMMANDS = ["run", "status", "cleanup", "install", "uninstall", "configure", "update-helper"]
 
 
 def _setup_logging(verbose: bool, log_file: Path | None) -> None:
@@ -58,10 +59,13 @@ def _store(clock: Clock) -> PolicyStore:
 def _install_or_uninstall(args) -> int:
     def action():
         if args.command == "install":
-            return installer.install(screen_notice=args.acknowledge_screen_notice)
+            return installer.install(screen_notice=args.acknowledge_screen_notice, reports=args.diagnostics)
         return installer.uninstall()
+
     windows = sys.platform == "win32"
 
+    if args.command == "install" and not args.gui and sys.platform != "darwin":
+        print(diagnostics.NOTICE)
     if args.gui:
         installer.hide_console()
         if args.command == "uninstall" and not args.yes and not installer.confirm(
@@ -73,7 +77,8 @@ def _install_or_uninstall(args) -> int:
         # Ask for administrator rights (UAC) and let the elevated copy do the work and report back.
         policy_url = f' --policy-url "{args.policy_url}"' if args.policy_url else ""
         notice = " --acknowledge-screen-notice" if args.acknowledge_screen_notice else ""
-        if installer.relaunch_elevated(f"{args.command} --gui --yes{notice}{policy_url}"):
+        reports = f" --diagnostics {args.diagnostics}" if args.diagnostics else ""
+        if installer.relaunch_elevated(f"{args.command} --gui --yes{notice}{reports}{policy_url}"):
             return 0
         message = "This needs administrator permission."
         installer.message_box(message, 0x10) if args.gui else print(f"error: {message}", file=sys.stderr)
@@ -89,6 +94,10 @@ def _install_or_uninstall(args) -> int:
     return 0
 
 
+def _diagnostics_status() -> dict:
+    return {"preference": diagnostics.choice(installer.install_dir()), "configured": bool(diagnostics.SENTRY_DSN)}
+
+
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if not argv and sys.platform == "win32" and installer.IS_COMPILED:
@@ -100,6 +109,8 @@ def main(argv=None) -> int:
     parser.add_argument("--gui", action="store_true", help="report with dialog boxes (Windows)")
     parser.add_argument("--yes", action="store_true", help="do not ask for confirmation")
     parser.add_argument("--acknowledge-screen-notice", action="store_true", help=installer.SCREEN_NOTICE)
+    parser.add_argument("--diagnostics", choices=["on", "off"], help="Optional Sentry reports. "
+                        "Default on for new installs. " + diagnostics.NOTICE)
     parser.add_argument("--policy-url", help="use this policy instead of the published one (for tests); "
                         "install passes it on to the service")
     parser.add_argument("--update-url", help="check this update manifest instead of the published one (tests)")
@@ -109,6 +120,8 @@ def main(argv=None) -> int:
     parser.add_argument("--nonce", help=argparse.SUPPRESS)
     parser.add_argument("--version", action="version", version=__version__)
     args = parser.parse_args(argv)
+    if args.diagnostics and args.command not in ("configure", "install"):
+        parser.error("--diagnostics is only valid for install or configure")
     if args.policy_url:
         config.POLICY_URL = args.policy_url
     if args.update_url:
@@ -118,8 +131,27 @@ def main(argv=None) -> int:
     log_file = {"run": config.data_dir() / "agent.log", "update-helper": updater.updates_dir() / "update.log"}
     _setup_logging(args.verbose, log_file.get(args.command))
 
+    if args.command == "configure":
+        if args.diagnostics:
+            if not installer.is_admin() or not installer.installed_exe().is_file():
+                print("Use an administrator account on an installed device.", file=sys.stderr)
+                return 1
+            try:
+                diagnostics.save(installer.install_dir(), args.diagnostics)
+            except OSError:
+                print("Could not change diagnostics.", file=sys.stderr)
+                return 1
+        print(json.dumps(_diagnostics_status()))
+        return 0
+
+    if args.command in ("run", "update-helper") and not config.POLICY_URL.startswith("file:///"):
+        logging.getLogger("sq_classroom").addHandler(diagnostics.Reports(installer.install_dir()))
     if args.command == "update-helper":
-        return 0 if updater.run_helper(Path(args.new), args.new_version, args.nonce) else 1
+        try:
+            return 0 if updater.run_helper(Path(args.new), args.new_version, args.nonce) else 1
+        except Exception:
+            logging.getLogger("sq_classroom.service").exception("service command failed")
+            raise
 
     if args.command in ("install", "uninstall"):
         return _install_or_uninstall(args)
@@ -150,11 +182,16 @@ def main(argv=None) -> int:
             "installed": installer.installed_exe().exists(),
             "agent_version": __version__,
             "updates": updater.status(),
+            "diagnostics": _diagnostics_status(),
         }, indent=2))
         return 0
 
     logging.getLogger(__name__).info("sq-classroom %s starting", __version__)
-    Agent(store, chrome, clock, updater=updater.Updater()).run_forever()
+    try:
+        Agent(store, chrome, clock, updater=updater.Updater()).run_forever()
+    except Exception:
+        logging.getLogger("sq_classroom.service").exception("service command failed")
+        raise
     return 0
 
 

@@ -12,6 +12,8 @@ __pycache__/
 .pytest_cache/
 worker/node_modules/
 worker/.wrangler/
+# Public Sentry destination embedded by CI
+sq_classroom/build_sentry.py
 # Written by CI from the UPDATE_SIGNING_KEY secret
 sq_classroom/build_keys.py
 *.egg-info/

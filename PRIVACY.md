@@ -39,16 +39,40 @@ providers. See [Cloudflare's privacy policy](https://www.cloudflare.com/privacyp
 and [GitHub's privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
 Operating systems may contact certificate authorities to check signatures.
 
-The agent has no analytics upload. It does not send browsing history, screenshots,
-keystrokes, account names, process lists, logs or the rollout identifier to
+The agent does not send browsing history, screenshots,
+keystrokes, account names, process lists, raw logs or the rollout identifier to
 StayQrious, SignPath or the download services. SignPath receives a build artifact
 and build information during release preparation. It is not a client service.
+
+## Optional error reports
+
+StayQrious uses [Sentry](https://sentry.io/privacy/) to diagnose failures such
+as unavailable policies, failed classroom checks and update rollbacks. On a new
+installation sending is selected by default. Choose **No** on Windows or clear
+**Send optional diagnostics to Sentry** on Mac to skip reports. You can still
+install and use the agent. This choice applies to the whole device.
+
+When enabled on a configured build, the agent sends a fixed error category,
+severity, component and code line, app version, operating system, event time
+and a random event ID. Sentry sees the connection IP address. Reports exclude
+student names and IDs, device identifiers, screenshots, URLs, file paths,
+exception text, app lists, browsing history and raw logs. Reports do not
+include a persistent identifier for the student or device.
+
+The choice is saved locally. Updates keep it. If an older device has no choice
+on file, updates leave reporting off. To change the setting, rerun setup or
+run the following as an administrator. Replace `off` with `on` to enable it.
+
+* Windows PowerShell — `& "$env:ProgramFiles\StayQrious\Classroom\sq-classroom.exe" configure --diagnostics off`
+* Mac Terminal — `sudo /Library/StayQrious/Classroom/sq-classroom configure --diagnostics off`
+
+Turning reports off stops new diagnostic events. It does not change requests
+for classroom rules, time or updates, or remove previously submitted reports.
 
 ## Your choice
 
 Only install with the device owner's permission. Cancel installation to decline.
-The network requests above provide policy and updates. There is no optional
-telemetry. To stop the service and its requests, uninstall it as an administrator.
+To stop the service and all of its requests, uninstall it as an administrator.
 
 * Windows — Settings → Apps → Installed apps → StayQrious Classroom → Uninstall.
 * Mac — run `sudo /Library/StayQrious/Classroom/sq-classroom uninstall` in Terminal.
