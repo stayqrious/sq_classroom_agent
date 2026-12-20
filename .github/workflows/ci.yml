@@ -44,6 +44,11 @@ jobs:
         shell: bash
         run: |
           if [ "$RELEASE_BUILD" = true ]; then python tools/ci_version.py; else python tools/ci_version.py --dev ${{ github.run_number }}; fi
+      - name: Pin the production policy key after checking the live feed
+        if: env.RELEASE_BUILD == 'true'
+        env:
+          POLICY_PUBLIC_KEY: ${{ vars.POLICY_PUBLIC_KEY }}
+        run: python tools/policy_feed.py pin
       - name: Embed the update signing public key
         # Only release builds: a dev build must never replace itself with a published release.
         if: env.RELEASE_BUILD == 'true'

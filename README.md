@@ -160,7 +160,7 @@ In the Cloudflare dashboard: **Workers & Pages → Create → Pages → Connect 
 | Project name | `stayqrious-classroom` (this gives `stayqrious-classroom.pages.dev`) |
 | Production branch | `main` |
 | Framework preset | None |
-| Build command | *(leave empty)* |
+| Build command | See production signing below |
 | Build output directory | `site` |
 
 If the project name has to be different, change `POLICY_URL` in
@@ -173,17 +173,33 @@ and the agent asks for a fresh copy (`Cache-Control: no-cache`) with a changing 
 parameter, so even a proxy on a home or school network can't hand it an old copy. Cloudflare
 clears its own edge copy on every deploy.
 
-### Why plain JSON is enough, and the optional signature
+### Required signing for production policies
 
-The file is downloaded over HTTPS with certificate checks, and the agent's cached copy is
-in a folder only administrators can change. Faking either needs admin rights on the laptop,
-and with those the agent could be uninstalled anyway. So by default the agent accepts the
-plain file.
+Keep the plain feed during migration. New releases use `policy.signed.json`. Production
+signing and updater signing use separate keys.
 
-For extra assurance, build the agent with a public key from
-`python tools/sign_policy.py keygen` (`config.PUBLIC_KEY_HEX`). It then accepts only signed
-policies: sign with `python tools/sign_policy.py sign policy.json --key <key> > site/policy.json`.
-Keep the private key out of the repository.
+1. Generate a dedicated key offline with `python tools/sign_policy.py keygen --out policy.key`.
+   Keep a secure backup. Put only the printed public hex in the GitHub Actions repository
+   variable `POLICY_PUBLIC_KEY`. Do not commit the private file.
+2. In Cloudflare Pages set the production-only encrypted secret `POLICY_SIGNING_KEY` to
+   the file contents. Never expose the key to preview branches. Use the build command
+   below and keep `site` as the output directory. Protect changes to main and build scripts.
+
+   ```sh
+   if [ "$CF_PAGES_BRANCH" = main ]; then
+     python -m pip install PyNaCl && python tools/policy_feed.py publish
+   fi
+   ```
+
+3. Deploy Pages before releasing. CI checks that the live signed policy matches this
+   revision before embedding the public key. If Pages is still deploying, rerun CI when
+   it finishes. Missing keys, invalid signatures or mismatches stop the release build.
+4. Confirm a release build reports a remote policy in `status`. Keep serving both feeds
+   while older agents are in use. A new signing key requires a coordinated client update.
+
+The native installation tests pass explicit local files with `--policy-url file:///`.
+Those administrator-supplied fixtures use a separate cache. Never install a production
+service with a test URL. The normal service requires signatures for the remote feed and cache.
 
 ## Releasing and automatic updates
 

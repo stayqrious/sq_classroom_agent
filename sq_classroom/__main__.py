@@ -46,7 +46,20 @@ def _setup_logging(verbose: bool, log_file: Path | None) -> None:
     )
 
 
-def _store(clock: Clock) -> PolicyStore:
+def _store(clock: Clock, explicit_url: str | None = None) -> PolicyStore:
+    # Native install/rollback tests use explicit local fixtures. Never share their
+    # cache with the production service or relax verification for an HTTP source.
+    if explicit_url and explicit_url.startswith("file:///"):
+        from urllib.parse import urlsplit
+        from urllib.request import url2pathname
+
+        url = urlsplit(explicit_url)
+        path = Path(url2pathname(url.path))
+        if url.netloc or not path.is_absolute() or str(path).startswith(("//", "\\\\")):
+            raise ValueError("Expected a local policy fixture")
+        return PolicyStore(lambda: (path.read_bytes(), None), "",
+                           config.data_dir() / "local-test-policy.json", clock)
+
     return PolicyStore(
         fetcher=http_fetcher(config.POLICY_URL, config.HTTP_TIMEOUT_SECONDS),
         public_key_hex=config.PUBLIC_KEY_HEX,
@@ -122,7 +135,7 @@ def main(argv=None) -> int:
     clock = Clock(config.data_dir() / "trusted_time.json")
     chrome = backend_for_platform(config.data_dir())
 
-    store = _store(clock)
+    store = _store(clock, args.policy_url)
     if args.command == "cleanup":
         chrome.clear(store.load()[0]["chrome"])
         print("Chrome policy removed")
