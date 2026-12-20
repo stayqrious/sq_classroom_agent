@@ -15,6 +15,19 @@ Local files include the policy cache, timing reference, policy state, update
 history, a random rollout identifier and rotating logs. Logs may include names
 of closed programs and errors. The identifier selects the update group locally.
 
+## Screen access at setup
+
+The school plans to introduce remote screenshots during class. No screenshots
+or audio are captured, saved or sent in this version. Windows setup requires
+acknowledging this plan. That does not grant capture access or authorize uploads.
+On Mac, a parent should run setup while signed in to the student’s account.
+Setup requests Screen Recording for the StayQrious Classroom app in that login.
+This permission can cover the entire display, including private windows.
+It does not grant access in other accounts. The check stays on the Mac.
+Cancel to decline. Review or revoke it in System Settings → Privacy & Security →
+Screen Recording (called Screen & System Audio Recording on newer versions).
+Revocation does not stop the existing classroom rules.
+
 ## Connections
 
 The installer may request the schedule. During use the agent periodically

@@ -378,17 +378,26 @@ jobs:
           pattern: StayQrious-Classroom-macOS-*
           merge-multiple: true
           path: dist
+      - name: Import Apple application identity for the permission app
+        if: env.SIGNED_RELEASE == 'true'
+        env:
+          APPLE_P12_BASE64: ${{ secrets.APPLE_APPLICATION_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_APPLICATION_P12_PASSWORD }}
+        run: bash tools/sign_macos.sh import permission
+      - name: Build the .pkg
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          APPLE_APPLICATION_IDENTITY: ${{ vars.APPLE_APPLICATION_IDENTITY }}
+        run: |
+          if [ "$RELEASE_BUILD" = true ]; then version=$(python3 tools/ci_version.py); else version=$(python3 tools/ci_version.py --dev ${{ github.run_number }}); fi
+          tools/build_macos_pkg.sh dist/StayQrious-Classroom-macOS-AppleSilicon \
+            dist/StayQrious-Classroom-macOS-Intel "$version" StayQrious-Classroom-macOS.pkg
       - name: Import Apple installer signing identity
         if: env.SIGNED_RELEASE == 'true'
         env:
           APPLE_P12_BASE64: ${{ secrets.APPLE_INSTALLER_P12_BASE64 }}
           APPLE_P12_PASSWORD: ${{ secrets.APPLE_INSTALLER_P12_PASSWORD }}
         run: bash tools/sign_macos.sh import
-      - name: Build the .pkg
-        run: |
-          if [ "$RELEASE_BUILD" = true ]; then version=$(python3 tools/ci_version.py); else version=$(python3 tools/ci_version.py --dev ${{ github.run_number }}); fi
-          tools/build_macos_pkg.sh dist/StayQrious-Classroom-macOS-AppleSilicon \
-            dist/StayQrious-Classroom-macOS-Intel "$version" StayQrious-Classroom-macOS.pkg
       - name: Verify and notarize package
         if: env.SIGNED_RELEASE == 'true'
         env:
@@ -414,10 +423,21 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: StayQrious-Classroom-macOS.pkg
-      - name: Install from the .pkg and uninstall
+      - uses: actions/checkout@v5
+        with:
+          path: source
+      - name: Check the packaged permission app and test the packaged installer with a local policy
         run: |
           set -eux
-          sudo installer -pkg StayQrious-Classroom-macOS.pkg -target /
+          pkgutil --expand-full StayQrious-Classroom-macOS.pkg "$RUNNER_TEMP/unpacked"
+          script=$(find "$RUNNER_TEMP/unpacked" -name postinstall -type f -print -quit)
+          test -n "$script"
+          python3 source/tools/ci_policy.py "$RUNNER_TEMP/ci-policy.json" sqcitarget --no-class
+          sudo env SQ_CLASSROOM_POLICY_URL="file://$RUNNER_TEMP/ci-policy.json" /bin/sh "$script"
+          app="/Library/StayQrious/Classroom/StayQrious Classroom.app"
+          codesign --verify --strict "$app"
+          lipo "$app/Contents/MacOS/Classroom" -verify_arch arm64 x86_64
+          test "$("$app/Contents/MacOS/Classroom" --check)" = denied
           sudo launchctl print system/com.stayqrious.classroom | grep -E "state =|program ="
           file /Library/StayQrious/Classroom/sq-classroom | tee /dev/stderr | grep -q "$(uname -m)"  # the build for this Mac
           log="/Library/Application Support/StayQrious/Classroom/agent.log"

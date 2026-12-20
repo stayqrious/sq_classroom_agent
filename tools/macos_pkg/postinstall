@@ -10,4 +10,21 @@ if [ "$(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null)" = "1" ]; then
 else
   chip=x86_64
 fi
-"$here/sq-classroom-$chip" install
+# The privacy grant belongs to this fixed app identity in the student's login.
+# Leave an existing installation intact if the user cancels or permission fails.
+dir="/Library/StayQrious/Classroom"
+app="$dir/StayQrious Classroom.app"
+mkdir -p "$dir"
+staging=$(mktemp -d "$dir/.setup.XXXXXX")
+trap 'rm -rf "$staging"' EXIT
+ditto "$here/StayQrious Classroom.app" "$staging/new.app"
+chown -R root:wheel "$staging/new.app"
+chmod -R go-w,a+rX "$staging/new.app"
+codesign --verify --strict "$staging/new.app"
+if [ -e "$app" ]; then mv "$app" "$staging/old.app"; fi
+if mv "$staging/new.app" "$app" && "$here/sq-classroom-$chip" install; then
+  exit 0
+fi
+rm -rf "$app"
+if [ -d "$staging/old.app" ]; then mv "$staging/old.app" "$app"; fi
+exit 1

@@ -108,3 +108,18 @@ verifies the digest of the signed installer before generating the update
 manifest. A rejected, expired or failed signing request must stop publication.
 Never publish the original unsigned artifact as a substitute. With SignPath
 disabled the separate hardware signing route remains available.
+
+## Test screen permission before distribution
+
+On a clean Mac for each architecture, run the signed .pkg in the student login.
+Cancel setup and deny Screen Recording separately. Neither should start a new
+service. Retry, approve in System Settings and verify the permission is listed
+for StayQrious Classroom. Check that a different login has no grant. Revoke
+access and verify the next manual setup checks again. Exercise Quit & Reopen.
+CI checks the packaged executable and runs the extracted postinstall with a
+local test policy. It cannot interact with the macOS privacy dialog.
+
+Check both Windows answers before UAC. Acknowledgement never authorizes
+capture. Test an unattended update on existing devices. Use the new installer
+for a one-time enrollment on older devices. Binary updates carry no permission
+app. Do not treat a prior installation as proof of current screen access.

@@ -281,12 +281,24 @@ PC?", then shows the Windows admin prompt (UAC), and confirms when it's done. It
 - adds **StayQrious Classroom** to Settings → Apps → Installed apps, where it is uninstalled
   like any other program.
 
-From a terminal the same is `sq-classroom.exe install` and `sq-classroom.exe uninstall`. In a
+A parent must acknowledge the notice about planned classroom screenshots. This
+version cannot capture or upload them. Windows offers no advance grant for a future
+window picker. From a terminal read `sq-classroom.exe --help` and use
+`sq-classroom.exe install --acknowledge-screen-notice` and `sq-classroom.exe uninstall`. In a
 PowerShell that isn't running as administrator, these ask for admin rights and report the
 result in a dialog box.
 
-**macOS / Linux:** `sudo ./sq-classroom install` and `sudo sq-classroom uninstall`. These set
-up a LaunchDaemon in `/Library` (macOS) or a systemd service in `/opt` (Linux), started at
+**macOS:** use the .pkg in the student’s login. A parent must approve Screen
+Recording for StayQrious Classroom before the system service is installed.
+Cancel or deny to stop setup. If needed, enable it in System Settings → Privacy
+& Security → Screen Recording, then retry the package. Run
+`sudo /Library/StayQrious/Classroom/sq-classroom uninstall` to remove the agent.
+The Mac grant belongs to the app in that login. A future feature must check
+access again. Automatic binary updates do not grant permission or install the
+app on older devices. Use the .pkg once on those Macs.
+
+**Linux:** `sudo ./sq-classroom install` and `sudo sq-classroom uninstall`.
+The LaunchDaemon in `/Library` (macOS) or systemd service in `/opt` (Linux) starts at
 boot.
 
 **If the agent is killed** (Task Manager's End task, Activity Monitor's Force Quit, `kill`), it

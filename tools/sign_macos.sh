@@ -4,7 +4,7 @@ set -euo pipefail
 mode=${1:?expected import, executable or package}
 case "$mode" in
   import)
-    keychain="$RUNNER_TEMP/classroom.keychain-db"
+    keychain="$RUNNER_TEMP/classroom-${2:-default}.keychain-db"
     password=$(openssl rand -hex 32)
     p12=$(mktemp "$RUNNER_TEMP/signing.XXXXXX")
     trap 'rm -f "$p12"' EXIT
