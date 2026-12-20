@@ -24,7 +24,7 @@ from xml.sax.saxutils import escape
 
 import psutil
 
-from . import __version__, config, schedule
+from . import __version__, config, schedule, screen_permission
 from .chrome_policy import backend_for_platform
 
 IS_COMPILED = "__compiled__" in globals()  # set by Nuitka in compiled modules
@@ -408,11 +408,27 @@ def _linux_uninstall() -> None:
 # --- Entry points ------------------------------------------------------------------------------
 
 
-def install() -> str:
+def _updating() -> bool:
+    # Only the existing admin-owned updater runs its new binary (or rollback
+    # helper) from this directory. Updates cannot grant privacy permissions.
+    return (current_exe().parent == install_dir() / "updates"
+            and installed_exe().is_file() and (install_dir() / "updates/expect").is_file())
+
+
+def install(*, screen_notice: bool = False) -> str:
     if not IS_COMPILED:
         raise InstallError("install works from the built executable; see the README to build it")
     if not is_admin():
         raise InstallError("administrator rights are needed (on macOS and Linux, run with sudo)")
+    # Local file policies are the isolated install/rollback tests, with no enrollment.
+    if not config.POLICY_URL.startswith("file:///") and not _updating():
+        if sys.platform == "darwin":
+            try:
+                screen_permission.require_mac_permission(install_dir())
+            except screen_permission.PermissionSetupError as exc:
+                raise InstallError(str(exc)) from exc
+        if sys.platform == "win32" and not screen_notice:
+            raise InstallError(f"{SCREEN_NOTICE}\nRead the notice and pass --acknowledge-screen-notice to proceed.")
     {"win32": _windows_install, "darwin": _mac_install}.get(sys.platform, _linux_install)()
     return (f"{DISPLAY_NAME} {__version__} is installed and running from {install_dir()}.\n\n"
             f"Class hours now: {class_hours()}. They follow the online policy, so changes there apply "
@@ -442,6 +458,11 @@ def class_hours() -> str:
 
 
 _SHELLS = {"cmd.exe", "powershell.exe", "pwsh.exe", "bash.exe", "sh.exe", "windowsterminal.exe", "wsl.exe"}
+SCREEN_NOTICE = (
+    "The school plans to require remote screenshots of the student's screen during class. "
+    "Screenshots could include private windows. This version does not capture or send images or audio. "
+    "Acknowledging this notice does not grant Windows capture permission or authorize uploads."
+)
 
 
 def started_from_shell() -> bool:
@@ -507,17 +528,19 @@ def windows_setup() -> int:
         "Continue to check class hours and review installation?"
     ):
         return 1
+    if not confirm(f"{SCREEN_NOTICE}\n\nDo you acknowledge this notice and want to continue setup?"):
+        return 1
     if not confirm(f"Install {DISPLAY_NAME} on this PC?\n\nDuring class hours ({class_hours()}) "
                    "Chrome will open only school websites and non-class apps will be closed. "
                    "Save work before class. Release builds install verified updates automatically "
                    "outside class hours. You can remove the agent in Settings > Apps."):
         return 1
     if not is_admin():
-        if not relaunch_elevated("install --gui"):
+        if not relaunch_elevated("install --gui --acknowledge-screen-notice"):
             message_box("Installation needs administrator permission.", 0x10)
             return 1
         return 0
-    return gui_result(install)
+    return gui_result(lambda: install(screen_notice=True))
 
 
 def gui_result(action) -> int:

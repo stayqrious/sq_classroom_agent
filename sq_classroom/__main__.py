@@ -56,7 +56,10 @@ def _store(clock: Clock) -> PolicyStore:
 
 
 def _install_or_uninstall(args) -> int:
-    action = installer.install if args.command == "install" else installer.uninstall
+    def action():
+        if args.command == "install":
+            return installer.install(screen_notice=args.acknowledge_screen_notice)
+        return installer.uninstall()
     windows = sys.platform == "win32"
 
     if args.gui:
@@ -69,7 +72,8 @@ def _install_or_uninstall(args) -> int:
     if windows and not installer.is_admin():
         # Ask for administrator rights (UAC) and let the elevated copy do the work and report back.
         policy_url = f' --policy-url "{args.policy_url}"' if args.policy_url else ""
-        if installer.relaunch_elevated(f"{args.command} --gui --yes{policy_url}"):
+        notice = " --acknowledge-screen-notice" if args.acknowledge_screen_notice else ""
+        if installer.relaunch_elevated(f"{args.command} --gui --yes{notice}{policy_url}"):
             return 0
         message = "This needs administrator permission."
         installer.message_box(message, 0x10) if args.gui else print(f"error: {message}", file=sys.stderr)
@@ -95,6 +99,7 @@ def main(argv=None) -> int:
     parser.add_argument("-v", "--verbose", action="store_true")
     parser.add_argument("--gui", action="store_true", help="report with dialog boxes (Windows)")
     parser.add_argument("--yes", action="store_true", help="do not ask for confirmation")
+    parser.add_argument("--acknowledge-screen-notice", action="store_true", help=installer.SCREEN_NOTICE)
     parser.add_argument("--policy-url", help="use this policy instead of the published one (for tests); "
                         "install passes it on to the service")
     parser.add_argument("--update-url", help="check this update manifest instead of the published one (tests)")
