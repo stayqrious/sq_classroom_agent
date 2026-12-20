@@ -107,6 +107,13 @@ _PLATFORMS = {"windows", "macos", "linux"}
 
 def _validate_process_rules(rules, where: str) -> None:
     _require(isinstance(rules, dict), f"{where} must be an object")
+    if rules.get("mode") == "desktop_allowlist":
+        _require(where == "processes.macos", "desktop_allowlist is for macOS only")
+        allow = rules.get("allow")
+        _require(_is_str_list(allow) and "com.google.chrome" in [item.lower() for item in allow],
+                 "the Mac pilot requires com.google.Chrome in allow")
+        _require(rules.get("block", []) == [], "remove process blocks for the Mac pilot")
+        return
     _require(rules.get("mode") in ("blocklist", "allowlist"), f"{where}.mode must be blocklist or allowlist")
     _require(_is_str_list(rules.get("allow", [])), f"{where}.allow must be a list of names")
     _require(_is_str_list(rules.get("block", [])), f"{where}.block must be a list of names")
