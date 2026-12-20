@@ -13,11 +13,22 @@ def _windows_on(schedule: dict, day: dt.date):
             yield dt.time.fromisoformat(window["start"]), dt.time.fromisoformat(window["end"])
 
 
-def active_now(schedule: dict, now_utc: dt.datetime | None) -> bool:
+def offline_remaining(schedule: dict, uptime: float) -> float | None:
+    """Seconds of restriction remaining without a trusted time. None means unbounded."""
+    if schedule.get("when_time_unknown") == "allow":
+        return 0
+    minutes = schedule.get("offline_limit_minutes")
+    if minutes is None:
+        return None
+    return max(0, minutes * 60 - uptime)
+
+
+def active_now(schedule: dict, now_utc: dt.datetime | None, uptime: float = 0) -> bool:
     """Whether class rules apply. With the time unknown (None), the policy decides:
     ``when_time_unknown`` is "restrict" (the default) or "allow"."""
     if now_utc is None:
-        return schedule.get("when_time_unknown", "restrict") == "restrict"
+        remaining = offline_remaining(schedule, uptime)
+        return remaining is None or remaining > 0
     return is_active(schedule, now_utc)
 
 

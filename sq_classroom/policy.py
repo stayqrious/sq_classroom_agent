@@ -71,6 +71,10 @@ def validate(policy) -> dict:
     _require(isinstance(windows, list), "schedule.windows must be a list")
     _require(schedule.get("when_time_unknown", "restrict") in ("restrict", "allow"),
              "schedule.when_time_unknown must be restrict or allow")
+    if "offline_limit_minutes" in schedule:
+        limit = schedule["offline_limit_minutes"]
+        _require(type(limit) is int and 1 <= limit <= 1440,
+                 "schedule.offline_limit_minutes must be an integer between 1 and 1440")
     for window in windows:
         _require(isinstance(window, dict), "each window must be an object")
         days = window.get("days")

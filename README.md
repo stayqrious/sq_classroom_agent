@@ -98,6 +98,17 @@ mode and adding new profiles are turned off; existing profiles are untouched.
 
 ## Time: the laptop's clock is never used
 
+After an offline reboot, connect to the internet so the agent can recover the timetable.
+If the server stays unreachable, policy v10 and the new built-in default limit restrictions
+to the first 30 minutes of uptime. This also releases restrictions during a real class if
+time remains unknown. Reconnecting resumes the normal timetable. Simply losing the
+internet after a successful time sync does not start this timeout.
+
+Set `schedule.offline_limit_minutes` to 1–1440 minutes or omit it for an unlimited wait.
+Older clients ignore this field. A previously cached policy without this field retains
+the old behavior until it refreshes. The status command shows recovery instructions
+and the remaining wait in `seconds_until_change`.
+
 Class hours are worked out from the policy server's time, not the laptop's clock, so changing
 the clock (even with the internet off) changes nothing:
 

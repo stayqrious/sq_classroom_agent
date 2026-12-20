@@ -49,16 +49,19 @@ class Agent:
         """Run one cycle and return how long to sleep before the next."""
         self.refresh_if_due()
         now = self.clock.now()
+        active = schedule.active_now(self.policy["schedule"], now, self.clock.uptime())
         if (now is None) != self._time_unknown:
             self._time_unknown = now is None
             if now is None:
-                rules = "apply" if schedule.active_now(self.policy["schedule"], None) else "don't apply"
+                rules = "apply" if active else "don't apply"
                 log.info("time unknown until the policy server can be reached; class rules %s", rules)
             else:
                 log.info("time from the policy server: %s", now.isoformat(timespec="seconds"))
-        active = schedule.active_now(self.policy["schedule"], now)
         if active != self._was_active:
-            log.info("class hours %s", "started" if active else "not active")
+            if now is None and not active:
+                log.info("Offline restrictions lifted. Connect to the internet to restore the timetable.")
+            else:
+                log.info("class hours %s", "started" if active else "not active")
             self._was_active = active
 
         if self.updater is not None:

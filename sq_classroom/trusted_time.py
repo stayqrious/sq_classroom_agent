@@ -73,6 +73,10 @@ class Clock:
         clock._anchor = (moment.timestamp(), 0.0)
         return clock
 
+    def uptime(self) -> float:
+        """Elapsed time since boot, including time before the agent started."""
+        return self._counter()
+
     def now(self) -> dt.datetime | None:
         if self._anchor is None:
             return None
