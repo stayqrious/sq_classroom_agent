@@ -301,6 +301,20 @@ app on older devices. Use the .pkg once on those Macs.
 The LaunchDaemon in `/Library` (macOS) or systemd service in `/opt` (Linux) starts at
 boot.
 
+### Optional Sentry diagnostics
+
+Setup offers warning and error reports separately from required classroom
+features. Sending is selected by default for new installs. Choose No on
+Windows, clear the Mac checkbox, or pass `--diagnostics off` when installing
+from the command line. This preference never changes classroom policy,
+schedule or update requests. [What gets sent](PRIVACY.md#optional-error-reports).
+
+Use the installed executable with `configure` to view the local preference and
+whether the build has a destination. Run `configure --diagnostics off` or
+`configure --diagnostics on` as an administrator to change it. No service
+restart is needed. Updates preserve the preference. A missing or damaged
+preference disables reporting at runtime.
+
 **If the agent is killed** (Task Manager's End task, Activity Monitor's Force Quit, `kill`), it
 starts again by itself:
 

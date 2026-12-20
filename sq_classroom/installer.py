@@ -12,6 +12,7 @@ the agent, removes the Chrome policy it wrote, and deletes its files.
 """
 
 import json
+import logging
 import os
 import shlex
 import shutil
@@ -24,7 +25,7 @@ from xml.sax.saxutils import escape
 
 import psutil
 
-from . import __version__, config, schedule, screen_permission
+from . import __version__, config, diagnostics, schedule, screen_permission
 from .chrome_policy import backend_for_platform
 
 IS_COMPILED = "__compiled__" in globals()  # set by Nuitka in compiled modules
@@ -415,21 +416,39 @@ def _updating() -> bool:
             and installed_exe().is_file() and (install_dir() / "updates/expect").is_file())
 
 
-def install(*, screen_notice: bool = False) -> str:
+def install(*, screen_notice: bool = False, reports: str | None = None) -> str:
     if not IS_COMPILED:
         raise InstallError("install works from the built executable; see the README to build it")
     if not is_admin():
         raise InstallError("administrator rights are needed (on macOS and Linux, run with sudo)")
     # Local file policies are the isolated install/rollback tests, with no enrollment.
-    if not config.POLICY_URL.startswith("file:///") and not _updating():
+    fixture = config.POLICY_URL.startswith("file:///")
+    updating = _updating()
+    if not fixture and not updating:
+        reports = reports or diagnostics.choice(install_dir(), default="on")
         if sys.platform == "darwin":
             try:
-                screen_permission.require_mac_permission(install_dir())
+                reports = screen_permission.require_mac_permission(install_dir(), reports)
             except screen_permission.PermissionSetupError as exc:
                 raise InstallError(str(exc)) from exc
         if sys.platform == "win32" and not screen_notice:
             raise InstallError(f"{SCREEN_NOTICE}\nRead the notice and pass --acknowledge-screen-notice to proceed.")
-    {"win32": _windows_install, "darwin": _mac_install}.get(sys.platform, _linux_install)()
+        try:
+            diagnostics.save(install_dir(), reports)
+        except OSError as exc:
+            raise InstallError("Could not save the diagnostics choice.") from exc
+    try:
+        {"win32": _windows_install, "darwin": _mac_install}.get(sys.platform, _linux_install)()
+    except Exception:
+        # Only after a completed choice. Never submit cancellations or a failed permission check.
+        if not fixture and not updating and reports == "on":
+            handler = diagnostics.Reports(install_dir())
+            try:
+                handler.emit(logging.LogRecord("sq_classroom.installer", logging.ERROR, "", 0,
+                                               "installation failed", (), None))
+            finally:
+                handler.close()
+        raise
     return (f"{DISPLAY_NAME} {__version__} is installed and running from {install_dir()}.\n\n"
             f"Class hours now: {class_hours()}. They follow the online policy, so changes there apply "
             "without reinstalling.")
@@ -530,17 +549,23 @@ def windows_setup() -> int:
         return 1
     if not confirm(f"{SCREEN_NOTICE}\n\nDo you acknowledge this notice and want to continue setup?"):
         return 1
+    # Yes / No / Cancel. Keep an existing opt-out selected on reinstall.
+    previous = diagnostics.choice(install_dir(), default="on")
+    answer = message_box(diagnostics.NOTICE, 0x03 | 0x20 | (0x100 if previous == "off" else 0))
+    if answer not in (6, 7):
+        return 1
+    reports = "on" if answer == 6 else "off"
     if not confirm(f"Install {DISPLAY_NAME} on this PC?\n\nDuring class hours ({class_hours()}) "
                    "Chrome will open only school websites and non-class apps will be closed. "
                    "Save work before class. Release builds install verified updates automatically "
                    "outside class hours. You can remove the agent in Settings > Apps."):
         return 1
     if not is_admin():
-        if not relaunch_elevated("install --gui --acknowledge-screen-notice"):
+        if not relaunch_elevated(f"install --gui --acknowledge-screen-notice --diagnostics {reports}"):
             message_box("Installation needs administrator permission.", 0x10)
             return 1
         return 0
-    return gui_result(lambda: install(screen_notice=True))
+    return gui_result(lambda: install(screen_notice=True, reports=reports))
 
 
 def gui_result(action) -> int:

@@ -99,6 +99,11 @@ jobs:
         run: |
           test -n "$UPDATE_SIGNING_KEY" || { echo "::error::Set UPDATE_SIGNING_KEY for main builds"; exit 1; }
           python tools/publish_update.py embed-key
+      - name: Configure optional Sentry diagnostics
+        if: env.RELEASE_BUILD == 'true'
+        env:
+          SENTRY_DSN: ${{ vars.SENTRY_DSN }}
+        run: python tools/embed_sentry.py
       - name: Import Apple application signing identity
         if: env.SIGNED_RELEASE == 'true' && runner.os == 'macOS'
         env:
@@ -126,7 +131,7 @@ jobs:
                      "--windows-file-description=StayQrious Classroom"
                      "--windows-file-version=$version.0" "--windows-product-version=$version.0")
           fi
-          python -m nuitka --onefile --assume-yes-for-downloads "${details[@]}" \
+          python -m nuitka --onefile --include-package-data=certifi --assume-yes-for-downloads "${details[@]}" \
             --output-filename=${{ matrix.asset }} sq-classroom.py
       - name: Verify and notarize executable
         if: env.SIGNED_RELEASE == 'true' && runner.os == 'macOS'
@@ -591,6 +596,10 @@ jobs:
           double-click it, then follow the installer and enter an administrator password. To remove
           it, in Terminal: `sudo /Library/StayQrious/Classroom/sq-classroom uninstall`
 
+          Run Mac setup in the student account. Screen Recording approval is required
+          for future class screenshots. This version does not capture or upload images.
+          Optional Sentry error reports are selected by default on new installs. Choose
+          No on Windows or uncheck the diagnostics box on Mac to skip them.
           Installed laptops update themselves to this version outside class hours.
 
           Check the publisher before approving installation. If a security warning appears,

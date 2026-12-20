@@ -25,6 +25,21 @@ unkeyed releases and clients with a different key require a manual upgrade.
   separate from platform certificates and classroom policy keys. Verify that
   production devices can read GitHub Releases without credentials.
 
+## Optional Sentry destination
+
+Set the repository Actions variable `SENTRY_DSN` to the school project's public
+HTTPS client DSN before building main. The DSN is embedded in the executable.
+Do not use a personal API token or a DSN containing a secret. Leave it empty
+for builds with no Sentry destination. Pull requests never embed it. Verify the
+Sentry project's IP storage, data scrubbing, retention and team access settings
+before distribution. Obtain approval for the default choice where required.
+
+Test both installer choices. Use `configure` to verify the saved choice and
+destination status. With a test project, verify that a policy failure creates
+only the fields listed in PRIVACY.md when enabled and no event when disabled.
+Local file policy tests never submit reports. Check upgrade and rollback with
+an existing opt-out. Approval by SignPath Foundation is a separate decision.
+
 ## Each release
 
 1. Bump `sq_classroom/__init__.py` and merge after review. Wait for main CI to
