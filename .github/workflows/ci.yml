@@ -5,8 +5,19 @@ on:
     branches: ["**"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      signpath:
+        description: "SignPath Foundation on main. Candidate signs without publication. Release also signs Mac and publishes."
+        type: choice
+        options: [disabled, candidate, release]
+        default: disabled
+      signed_windows_sha256:
+        description: "Publish signed builds on main only. Enter SHA-256 of the timestamped Windows installer, or leave blank for CI."
+        type: string
+        required: false
 
 env:
+  SIGNED_RELEASE: ${{ github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && (inputs.signed_windows_sha256 != '' || inputs.signpath == 'release') }}
   # Builds of main carry the plain version; every other branch adds -dev.<run number>.
   RELEASE_BUILD: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
 
@@ -20,9 +31,44 @@ jobs:
           python-version: "3.13"
       - run: pip install -e '.[dev]'
       - run: pytest -q
+      - name: Require exactly one signing route
+        if: inputs.signed_windows_sha256 != '' && inputs.signpath != 'disabled'
+        run: exit 1
+
+  stage-windows:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.signed_windows_sha256 != ''
+    needs: test
+    runs-on: windows-latest
+    permissions:
+      contents: write  # Reading drafts requires push access. Never execute the file here.
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify signed installer from the commit-specific private draft
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNED_WINDOWS_SHA256: ${{ inputs.signed_windows_sha256 }}
+          WINDOWS_SIGNER_SHA256: ${{ vars.WINDOWS_SIGNER_SHA256 }}
+        run: |
+          $file = "StayQrious-Classroom-Setup.exe"
+          gh release download "stage-$env:GITHUB_SHA" --pattern $file
+          if ($LASTEXITCODE -ne 0) { throw "Cannot download the staged installer" }
+          ./tools/verify_windows.ps1 -Path $file -Version (python tools/ci_version.py)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-windows
+          path: StayQrious-Classroom-Setup.exe
+          if-no-files-found: error
 
   build:
-    needs: test
+    needs: [test, stage-windows]
+    if: >-
+      always() && !cancelled() && needs.test.result == 'success' &&
+      (needs.stage-windows.result == 'success' ||
+       (needs.stage-windows.result == 'skipped' &&
+        (github.event_name != 'workflow_dispatch' || inputs.signed_windows_sha256 == '' || github.ref != 'refs/heads/main')))
     strategy:
       fail-fast: false
       matrix:
@@ -50,12 +96,30 @@ jobs:
         shell: bash
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
-        run: python tools/publish_update.py embed-key
+        run: |
+          test -n "$UPDATE_SIGNING_KEY" || { echo "::error::Set UPDATE_SIGNING_KEY for main builds"; exit 1; }
+          python tools/publish_update.py embed-key
+      - name: Import Apple application signing identity
+        if: env.SIGNED_RELEASE == 'true' && runner.os == 'macOS'
+        env:
+          APPLE_P12_BASE64: ${{ secrets.APPLE_APPLICATION_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_APPLICATION_P12_PASSWORD }}
+        run: bash tools/sign_macos.sh import
+      - uses: actions/download-artifact@v4
+        if: needs.stage-windows.result == 'success' && runner.os == 'Windows'
+        with:
+          name: verified-windows
       - name: Build single-file executable
+        if: needs.stage-windows.result != 'success' || runner.os != 'Windows'
+        env:
+          APPLE_APPLICATION_IDENTITY: ${{ vars.APPLE_APPLICATION_IDENTITY }}
         shell: bash
         run: |
           version=$(python tools/ci_version.py)  # without any -dev suffix: Windows wants numbers only
           details=()
+          if [ "$SIGNED_RELEASE" = true ] && [ "$RUNNER_OS" = macOS ]; then
+            details=(--macos-sign-identity="${APPLE_APPLICATION_IDENTITY:?}" --macos-sign-notarization)
+          fi
           if [ "$RUNNER_OS" = "Windows" ]; then
             # Shown under right-click > Properties > Details, and in the UAC prompt.
             details=(--windows-company-name=StayQrious "--windows-product-name=StayQrious Classroom"
@@ -64,9 +128,35 @@ jobs:
           fi
           python -m nuitka --onefile --assume-yes-for-downloads "${details[@]}" \
             --output-filename=${{ matrix.asset }} sq-classroom.py
+      - name: Verify and notarize executable
+        if: env.SIGNED_RELEASE == 'true' && runner.os == 'macOS'
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          APPLE_INSTALLER_IDENTITY: ${{ vars.APPLE_INSTALLER_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: bash tools/sign_macos.sh executable ${{ matrix.asset }}
+      - name: Reject unsigned Windows candidates in the release verifier
+        if: runner.os == 'Windows' && env.SIGNED_RELEASE != 'true'
+        shell: pwsh
+        run: |
+          $file = "StayQrious-Classroom-Setup.exe"
+          $env:SIGNED_WINDOWS_SHA256 = (Get-FileHash $file -Algorithm SHA256).Hash
+          try {
+            ./tools/verify_windows.ps1 -Path $file -Version (python tools/ci_version.py)
+            throw "Verifier accepted an unsigned dev build"
+          } catch {
+            if ($_.Exception.Message -ne "A valid timestamped Authenticode signature is required") { throw }
+          }
       - name: Smoke test
         run: |
           ./${{ matrix.asset }} --version
+          if [ "$SIGNED_RELEASE" = true ]; then
+            test "$(./${{ matrix.asset }} --version)" = "$(python tools/ci_version.py)"
+            ./${{ matrix.asset }} status | python -c 'import json,sys
+          if not json.load(sys.stdin)["updates"]["enabled"]:
+              sys.exit("Updates disabled in release candidate")'
+          fi
           if [ "$RUNNER_OS" = "macOS" ]; then file ${{ matrix.asset }} | tee /dev/stderr | grep -q "$(uname -m)"; fi
         shell: bash
       - name: Show file details (Windows)
@@ -279,6 +369,7 @@ jobs:
   macos-pkg:
     # One double-click installer for every Mac: it carries both builds and installs the right one.
     needs: build
+    if: always() && !cancelled() && needs.build.result == 'success'
     runs-on: macos-15-intel  # packaging only; Apple Silicon runners are often short
     steps:
       - uses: actions/checkout@v5
@@ -287,11 +378,25 @@ jobs:
           pattern: StayQrious-Classroom-macOS-*
           merge-multiple: true
           path: dist
+      - name: Import Apple installer signing identity
+        if: env.SIGNED_RELEASE == 'true'
+        env:
+          APPLE_P12_BASE64: ${{ secrets.APPLE_INSTALLER_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_INSTALLER_P12_PASSWORD }}
+        run: bash tools/sign_macos.sh import
       - name: Build the .pkg
         run: |
           if [ "$RELEASE_BUILD" = true ]; then version=$(python3 tools/ci_version.py); else version=$(python3 tools/ci_version.py --dev ${{ github.run_number }}); fi
           tools/build_macos_pkg.sh dist/StayQrious-Classroom-macOS-AppleSilicon \
             dist/StayQrious-Classroom-macOS-Intel "$version" StayQrious-Classroom-macOS.pkg
+      - name: Verify and notarize package
+        if: env.SIGNED_RELEASE == 'true'
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          APPLE_INSTALLER_IDENTITY: ${{ vars.APPLE_INSTALLER_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: bash tools/sign_macos.sh package StayQrious-Classroom-macOS.pkg
       - uses: actions/upload-artifact@v4
         with:
           name: StayQrious-Classroom-macOS.pkg
@@ -299,6 +404,7 @@ jobs:
 
   macos-pkg-test:
     needs: macos-pkg
+    if: always() && !cancelled() && needs.macos-pkg.result == 'success'
     strategy:
       fail-fast: false
       matrix:
@@ -322,11 +428,79 @@ jobs:
           test ! -e /Library/LaunchDaemons/com.stayqrious.classroom.plist
           echo "macOS .pkg install/uninstall OK on $(uname -m)"
 
+  signpath-windows:
+    needs: [build, macos-pkg-test]
+    if: >-
+      always() && !cancelled() && needs.build.result == 'success' && needs.macos-pkg-test.result == 'success' &&
+      github.repository == 'stayqrious/sq_classroom_agent' && github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' && inputs.signed_windows_sha256 == '' &&
+      (inputs.signpath == 'candidate' || inputs.signpath == 'release')
+    runs-on: windows-latest
+    environment: signpath
+    permissions:
+      actions: read
+      contents: read
+    timeout-minutes: 70
+    outputs:
+      sha256: ${{ steps.verify.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Select only the tested Windows build from this run
+        id: candidate
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $url = "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID/artifacts?name=StayQrious-Classroom-Setup.exe"
+          $response = gh api $url | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $response.total_count -ne 1) { throw "Expected exactly one candidate" }
+          $artifact = $response.artifacts[0]
+          if ($artifact.expired -or $artifact.workflow_run.head_sha -ne $env:GITHUB_SHA) { throw "Wrong build" }
+          $version = python tools/ci_version.py
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Expected a release version" }
+          "artifact=$($artifact.id)" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Request manual approval from the SignPath project
+        uses: SignPath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ steps.candidate.outputs.artifact }}
+          parameters: |
+            version: "${{ steps.candidate.outputs.version }}.0"
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed
+      - name: Verify the Foundation publisher, timestamp and product before packaging
+        id: verify
+        shell: pwsh
+        env:
+          WINDOWS_SIGNER_SHA256: ${{ vars.SIGNPATH_SIGNER_SHA256 }}
+          VERSION: ${{ steps.candidate.outputs.version }}
+        run: |
+          $file = "signed/StayQrious-Classroom-Setup.exe"
+          ./tools/verify_windows.ps1 -Path $file -Version $env:VERSION -SignPath
+          "sha256=$((Get-FileHash $file -Algorithm SHA256).Hash)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signpath-verified-windows
+          path: signed/StayQrious-Classroom-Setup.exe
+          if-no-files-found: error
+
   publish-update:
     # A new version number on main: publish it as a release of this (public) repository, where
     # laptops update themselves from and families download it.
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
-    needs: [build, macos-pkg-test]
+    if: >-
+      always() && !cancelled() && needs.build.result == 'success' && needs.macos-pkg-test.result == 'success' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      ((inputs.signpath == 'disabled' && inputs.signed_windows_sha256 != '' && needs.stage-windows.result == 'success') ||
+       (inputs.signpath == 'release' && needs.signpath-windows.result == 'success'))
+    needs: [build, macos-pkg-test, stage-windows, signpath-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -344,8 +518,7 @@ jobs:
         id: check
         run: |
           if [ -z "$UPDATE_SIGNING_KEY" ]; then
-            echo "::warning::UPDATE_SIGNING_KEY is not set; nothing is published"
-            echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0
+            echo "::error::UPDATE_SIGNING_KEY is required"; exit 1
           fi
           version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' sq_classroom/__init__.py)
           new=$(python tools/publish_update.py is-new --version "$version" \
@@ -356,14 +529,27 @@ jobs:
       - uses: actions/download-artifact@v4
         if: steps.check.outputs.publish == 'true'
         with:
+          pattern: StayQrious-Classroom-*
           path: dist
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        if: steps.check.outputs.publish == 'true' && inputs.signpath == 'release'
+        with:
+          name: signpath-verified-windows
+          path: verified-signpath
       - name: Publish the release
         if: steps.check.outputs.publish == 'true'
         env:
           VERSION: ${{ steps.check.outputs.version }}
+          APPROVED_SHA: ${{ needs.signpath-windows.outputs.sha256 || inputs.signed_windows_sha256 }}
+          SIGNING_MODE: ${{ inputs.signpath }}
           UPDATE_ROLLOUT_PERCENT: ${{ vars.UPDATE_ROLLOUT_PERCENT }}
         run: |
+          if [ "$SIGNING_MODE" = release ]; then
+            python tools/select_windows_release.py --signpath verified-signpath
+          else
+            python tools/select_windows_release.py
+          fi
           python tools/publish_update.py manifest --version "$VERSION" --out dist/latest.json \
             --base-url "https://github.com/$RELEASES_REPO/releases/download/v$VERSION" \
             --file windows=dist/StayQrious-Classroom-Setup.exe \
@@ -371,6 +557,11 @@ jobs:
             --file macos-x86_64=dist/StayQrious-Classroom-macOS-Intel
           cat > notes.md <<'NOTES'
           ## Install
+
+          StayQrious Classroom changes machine-wide Chrome settings and closes disallowed
+          apps during class. Save work before installing. These rules can affect other users.
+          Read the [Code signing policy](https://github.com/stayqrious/sq_classroom_agent/blob/main/CODE_SIGNING.md)
+          and [Privacy policy](https://github.com/stayqrious/sq_classroom_agent/blob/main/PRIVACY.md).
 
           **Windows:** download `StayQrious-Classroom-Setup.exe` and double-click it. Confirm, then
           approve the Windows admin prompt. To remove it: Settings > Apps > Installed apps >
@@ -382,10 +573,12 @@ jobs:
 
           Installed laptops update themselves to this version outside class hours.
 
-          These builds are not code-signed yet, so Windows SmartScreen ("More info" > "Run anyway")
-          warns before running them, and macOS refuses to open the .pkg at first: open System
-          Settings > Privacy & Security and click "Open Anyway".
+          Check the publisher before approving installation. If a security warning appears,
+          stop and contact StayQrious support.
           NOTES
+          if [ "$SIGNING_MODE" = release ]; then
+            echo 'Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org) (Windows only).' >> notes.md
+          fi
           gh release create "v$VERSION" --repo "$RELEASES_REPO" --target "$GITHUB_SHA" --title "StayQrious Classroom $VERSION" \
-            --notes-file notes.md dist/StayQrious-Classroom-Setup.exe dist/StayQrious-Classroom-macOS.pkg \
+            --notes-file notes.md LICENSE dist/StayQrious-Classroom-Setup.exe dist/StayQrious-Classroom-macOS.pkg \
             dist/StayQrious-Classroom-macOS-AppleSilicon dist/StayQrious-Classroom-macOS-Intel dist/latest.json

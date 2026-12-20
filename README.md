@@ -20,6 +20,15 @@ The allow and block lists, and the schedule, are one static file,
 If it can't, it uses the last copy it downloaded, and if it has none, a **default list built
 into the executable**.
 
+## Code signing policy
+
+Read the [Code signing policy](CODE_SIGNING.md) and [Privacy policy](PRIVACY.md)
+before installation. Windows Foundation signing is proposed and subject to
+approval. Only trust the publisher identified in the specific release notes.
+
+The project is licensed under [Apache-2.0](LICENSE). Third-party components
+retain their respective licenses.
+
 ## Download and install
 
 Each release has one file per platform: no zip, nothing else to download.
@@ -31,9 +40,9 @@ Each release has one file per platform: no zip, nothing else to download.
 
 Get them from the repository's **Releases** page. Builds of any branch are also on each CI
 run's page under **Artifacts**. On Windows, uninstall from Settings → Apps → Installed apps.
-The builds are not code-signed yet. Windows SmartScreen warns ("More info" > "Run anyway"),
-and macOS refuses to open the .pkg until you click **Open Anyway** in System Settings > Privacy
-& Security. Signing removes both (see Building).
+Use signed installers from Releases. Confirm the publisher before granting
+administrator permission. If a security warning appears, contact the school.
+Signing cannot guarantee every Windows reputation check.
 
 The Mac .pkg is built by [`tools/build_macos_pkg.sh`](tools/build_macos_pkg.sh): it carries the
 agent and a post-install script that runs `sq-classroom install`, so it installs exactly as the
@@ -187,16 +196,10 @@ Keep the private key out of the repository.
 
 ## Releasing and automatic updates
 
-Installed laptops update themselves. To release a new version:
-
-1. Raise `__version__` in [`sq_classroom/__init__.py`](sq_classroom/__init__.py), e.g. `0.1.0` → `0.1.1`.
-2. Merge to `main`.
-
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the tests, builds the Windows
-setup file, both Mac builds and the Mac .pkg, installs and tests each on real Windows, Apple
-Silicon Mac and Intel Mac runners (including a real self-update and a rollback), and, because the
-version number is new, publishes a release of this repository (its **Releases** page) with the
-files and a signed `latest.json`. Merging without a new version number publishes nothing.
+Maintainers should follow [the signing checklist](RELEASE.md). Main builds are
+**candidates**. A release requires a verified Windows installer, a main
+workflow dispatch and successful Apple notarization and native tests. Ordinary
+pushes never publish. Compatible enrolled laptops update automatically.
 
 To check that updates work, run **Check updates of the published release** from the Actions tab.
 It installs the files on the Releases page on Windows, an Intel Mac and an Apple Silicon Mac, and
@@ -223,7 +226,7 @@ with the updater onwards) then update themselves:
 4. If it does, done. If it doesn't, the helper reinstalls the previous version and records the
    new one as failed on this laptop, so it isn't tried again. Publish a higher version to fix it.
 
-Files the agent downloads itself get no SmartScreen or Gatekeeper prompt. The helper's log is
+Updates normally need no interaction. Device security software can still intervene. The helper's log is
 `updates/update.log` in the install folder; `sq-classroom status` shows the update state.
 
 **Gradual rollout:** set the repository variable `UPDATE_ROLLOUT_PERCENT` (e.g. `10`) before
@@ -241,11 +244,9 @@ A laptop that is in a 10% rollout stays in when it's raised to 50%.
    Windows) and keep the output somewhere safe, e.g. a password manager. Whoever has it can push
    software to every laptop.
 3. **Add it as a secret:** Settings → Secrets and variables → Actions → New repository secret,
-   named `UPDATE_SIGNING_KEY`. CI publishes releases with GitHub's own token; nothing else is
-   needed.
-4. **Merge to `main` once** so CI builds with the key and publishes the current version, then
-   install that build on each laptop by hand. Builds made before the key existed can't update
-   themselves; every later update is automatic.
+   named `UPDATE_SIGNING_KEY`. Keep the same key across versions.
+4. Complete [release signing](RELEASE.md) and install the signed build once with
+   administrator permission. A build without the trusted update key needs a manual upgrade.
 
 ## Building
 
