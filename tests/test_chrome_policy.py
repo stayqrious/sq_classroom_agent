@@ -105,3 +105,54 @@ def test_mac_store_round_trip(tmp_path, monkeypatch):
 
     backend.clear()
     assert plistlib.loads(path.read_bytes()) == {"HomepageLocation": "https://example.com"}
+
+
+def test_existing_settings_survive_restart_refresh_and_multiple_cleanups(tmp_path, monkeypatch):
+    monkeypatch.setattr(chrome_policy.subprocess, "run", lambda *args, **kwargs: None)
+    path = tmp_path / "managed.plist"
+    original = {"URLBlocklist": ["example.org"], "BrowserGuestModeEnabled": True,
+                "URLAllowlist": POLICIES["URLAllowlist"], "PrintingEnabled": False}
+    path.write_bytes(plistlib.dumps(original))
+
+    def backend():
+        return OwnedKeysBackend(MacManagedPrefsStore(path), tmp_path / "owned.json")
+
+    backend().apply(POLICIES)
+    backend().apply({**POLICIES, "URLBlocklist": ["second.example"]})
+    backend().apply({"URLAllowlist": ["new.example"]})
+    assert plistlib.loads(path.read_bytes()) == {**original, "URLAllowlist": ["new.example"]}
+    assert backend().clear(POLICIES)
+    assert not backend().clear(POLICIES)
+    assert plistlib.loads(path.read_bytes()) == original
+
+
+def test_leave_external_edits_at_class_end(tmp_path):
+    store = FakeStore({"URLBlocklist": ["original"]})
+    backend = OwnedKeysBackend(store, tmp_path / "owned.json")
+    backend.apply(POLICIES)
+    store.data["URLBlocklist"] = ["new-admin-policy"]
+    backend.clear(POLICIES)
+    assert store.data == {"URLBlocklist": ["new-admin-policy"]}
+
+
+def test_partial_apply_recovers_before_image(tmp_path, monkeypatch):
+    import pytest
+
+    store = FakeStore({"URLBlocklist": ["school.example"]})
+    state = tmp_path / "owned.json"
+    with monkeypatch.context() as m:
+        m.setattr(store, "flush", lambda: (_ for _ in ()).throw(OSError("interrupted")))
+        with pytest.raises(OSError):
+            OwnedKeysBackend(store, state).apply(POLICIES)
+    OwnedKeysBackend(store, state).clear()
+    assert store.data == {"URLBlocklist": ["school.example"]}
+
+
+def test_migrate_name_only_state(tmp_path):
+    state = tmp_path / "owned.json"
+    state.write_text(json.dumps(list(POLICIES)))
+    store = FakeStore(POLICIES)
+    backend = OwnedKeysBackend(store, state)
+    backend.apply(POLICIES)
+    backend.clear()
+    assert store.data == {}
