@@ -1,5 +1,5 @@
 {
-  "version": 9,
+  "version": 10,
   "expires_at": null,
   "schedule": {
     "timezone": "Asia/Kolkata",
@@ -17,7 +17,8 @@
       }
     ],
     "skip_dates": [],
-    "when_time_unknown": "restrict"
+    "when_time_unknown": "restrict",
+    "offline_limit_minutes": 30
   },
   "chrome": {
     "URLBlocklist": [

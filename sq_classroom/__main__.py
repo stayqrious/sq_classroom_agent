@@ -131,14 +131,17 @@ def main(argv=None) -> int:
     if args.command == "status":
         policy, source = store.load()
         now = clock.now()
-        until = schedule.seconds_until_change(policy["schedule"], now) if now else None
+        uptime = clock.uptime()
+        until = (schedule.seconds_until_change(policy["schedule"], now) if now else
+                 schedule.offline_remaining(policy["schedule"], uptime) or None)
         print(json.dumps({
             "source": source,
             "version": policy["version"],
             "time": now.isoformat(timespec="seconds") if now else None,
             "time_source": "policy server" if now else "unknown (no server time since the last boot)",
             "class_hours": schedule.describe(policy["schedule"], now),
-            "class_hours_active": schedule.active_now(policy["schedule"], now),
+            "class_hours_active": schedule.active_now(policy["schedule"], now, uptime),
+            "recovery": None if now else "Connect to the internet to restore the classroom timetable.",
             "seconds_until_change": until,
             "schedule": policy["schedule"],
             "would_close_in_class": processes.would_close(policy["processes"]),
