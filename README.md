@@ -20,6 +20,15 @@ The allow and block lists, and the schedule, are one static file,
 If it can't, it uses the last copy it downloaded, and if it has none, a **default list built
 into the executable**.
 
+## Code signing policy
+
+Read the [Code signing policy](CODE_SIGNING.md) and [Privacy policy](PRIVACY.md)
+before installation. Windows Foundation signing is proposed and subject to
+approval. Only trust the publisher identified in the specific release notes.
+
+The project is licensed under [Apache-2.0](LICENSE). Third-party components
+retain their respective licenses.
+
 ## Download and install
 
 Each release has one file per platform: no zip, nothing else to download.
@@ -188,7 +197,7 @@ Keep the private key out of the repository.
 ## Releasing and automatic updates
 
 Maintainers should follow [the signing checklist](RELEASE.md). Main builds are
-**candidates**. A release requires a manually signed Windows installer, a main
+**candidates**. A release requires a verified Windows installer, a main
 workflow dispatch and successful Apple notarization and native tests. Ordinary
 pushes never publish. Compatible enrolled laptops update automatically.
 

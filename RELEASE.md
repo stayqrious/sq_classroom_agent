@@ -59,3 +59,52 @@ unkeyed releases and clients with a different key require a manual upgrade.
 After enrollment the agent checks outside class hours and rolls back unhealthy
 updates. Families normally need no action. Windows SmartScreen can still display
 a warning for a new download. Contact support for any unexpected warning.
+
+## SignPath Foundation route for Windows
+
+This optional route replaces the token and draft steps for a Foundation-signed
+release. It does not require a Windows certificate purchase. Read the
+[Code signing policy](CODE_SIGNING.md) and [Foundation conditions](https://signpath.org/terms).
+A public repository and this workflow do not guarantee acceptance.
+
+### Before applying
+
+1. Confirm the right to release all project code under Apache-2.0. Review bundled
+   dependencies, notices and redistribution rights, including Python and the
+   Nuitka runtime. Do not include proprietary project components or use commercial
+   dual licensing. Verify the current roles, require MFA, protect main and require
+   independent reviews. Review system-wide app closure and Chrome policy changes
+   with the Foundation. Provide actual adoption and maintenance evidence.
+2. Link the signing and privacy policies on each download page, including existing
+   release pages, without claiming old downloads were signed. Apply through
+   [SignPath Foundation](https://signpath.org/). Only the project team may apply.
+3. After acceptance, connect the approved repository to the GitHub trusted build
+   system and install the GitHub App as required. Configure origin checks for this
+   repository, `refs/heads/main`, `.github/workflows/ci.yml`, GitHub-hosted builds
+   and manual approval of **every** submission. Import
+   [windows.xml](.signpath/windows.xml) as the artifact configuration. The archive
+   must contain only the one installer. The required version is the numeric
+   release version followed by `.0`. Confirm the metadata restrictions in SignPath.
+4. Create the GitHub environment `signpath` restricted to protected main with
+   required reviewers. Set `SIGNPATH_API_TOKEN` as an environment secret for a
+   submitter with no approval rights. Set environment variables
+   `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`,
+   `SIGNPATH_SIGNING_POLICY_SLUG`, `SIGNPATH_ARTIFACT_CONFIGURATION_SLUG`
+   and `SIGNPATH_SIGNER_SHA256`. Obtain the last value independently from the
+   approved signing certificate (64 hex digits). Reconfirm it at renewal.
+   Keep the existing update signing key. Do not store tokens in the repository.
+
+### Signing and release
+
+Run CI manually on main. Leave the manual Windows hash blank and select
+`candidate` to test the Windows integration without publishing. A real signing
+request requires Foundation approval and the team's manual approval. The token
+is only used after native CI succeeds. Verify the signed artifact and install it
+on a clean test PC. The original build artifact remains unsigned.
+
+For distribution select `release` with a new version and the Apple credentials
+above. This runs a fresh build and requires a new approval. The publish job
+verifies the digest of the signed installer before generating the update
+manifest. A rejected, expired or failed signing request must stop publication.
+Never publish the original unsigned artifact as a substitute. With SignPath
+disabled the separate hardware signing route remains available.
