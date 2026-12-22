@@ -64,3 +64,37 @@ def test_local_ci_fixture_isolated_from_production_cache(feed, tmp_path, monkeyp
     assert (tmp_path / "local-test-policy.json").exists()
     assert _store(Clock()).load()[1] == "default"
     assert not (tmp_path / "policy.envelope.json").exists()
+
+
+@pytest.mark.parametrize("zone", ["Unknown/District", "../bad-zone", ""])
+def test_unknown_timezone_is_never_published_or_cached(tmp_path, make_policy, sign, public_key_hex, zone):
+    bad = make_policy(version=2)
+    bad["schedule"]["timezone"] = zone
+    (tmp_path / "policy.json").write_text(json.dumps(bad))
+    with pytest.raises(ValueError, match="timezone"):
+        publish(tmp_path, SigningKey.generate().encode().hex())
+    assert not (tmp_path / "policy.signed.json").exists()
+
+    cache = tmp_path / "cache.json"
+    previous = json.dumps(sign(make_policy(version=1)))
+    cache.write_text(previous)
+    clock = Clock()
+    fetch = lambda: (json.dumps(sign(bad)).encode(), "Thu, 12 Nov 2026 10:00:00 GMT")
+    policy, source = PolicyStore(fetch, public_key_hex, cache, clock).load()
+    assert source == "cache" and policy["version"] == 1
+    assert cache.read_text() == previous
+    assert clock.now() is None
+
+
+def test_expired_policy_is_not_published_or_pinned(tmp_path, make_policy, sign, public_key_hex):
+    expired = make_policy(expires_at="2000-01-01T00:00:00+00:00")
+    source = tmp_path / "policy.json"
+    source.write_text(json.dumps(expired))
+    target = tmp_path / "build_policy_key.py"
+    with pytest.raises(ValueError, match="expired"):
+        publish(tmp_path, SigningKey.generate().encode().hex())
+    fetch = lambda: (json.dumps(sign(expired)).encode(), None)
+    with pytest.raises(ValueError, match="expired"):
+        pin(public_key_hex, fetch, source, target)
+    assert not (tmp_path / "policy.signed.json").exists()
+    assert not target.exists()

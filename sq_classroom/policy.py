@@ -18,6 +18,7 @@ import secrets
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from nacl.exceptions import BadSignatureError
 from nacl.signing import VerifyKey
@@ -58,6 +59,10 @@ def validate(policy) -> dict:
     schedule = policy.get("schedule")
     _require(isinstance(schedule, dict), "schedule must be an object")
     _require(isinstance(schedule.get("timezone"), str), "schedule.timezone must be a string")
+    try:
+        ZoneInfo(schedule["timezone"])
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise PolicyError("schedule.timezone must be a known IANA time zone") from exc
     _require(_is_str_list(schedule.get("skip_dates", [])), "schedule.skip_dates must be a list of dates")
     windows = schedule.get("windows")
     _require(isinstance(windows, list), "schedule.windows must be a list")
