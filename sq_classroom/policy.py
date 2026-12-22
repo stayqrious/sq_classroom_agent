@@ -1,15 +1,7 @@
 """Fetching, validating and caching the class policy.
 
-The policy is a static JSON file (site/policy.json, served by Cloudflare Pages) fetched
-over HTTPS with certificate checks. Only an administrator on the device could fake the
-server or edit the cached copy, and an administrator can uninstall the agent anyway, so
-by default plain JSON is accepted.
-
-Optional hardening: build with a public key (config.PUBLIC_KEY_HEX) and the agent then
-accepts only an Ed25519-signed envelope ``{"payload": <base64 JSON>, "sig": <base64>}``
-made with tools/sign_policy.py, and rejects plain JSON.
-
-The cache stores the document as fetched and checks it again on every read.
+Release builds check the pinned signature on the signed Cloudflare feed and
+cached document. Development builds can also consume the legacy plain feed.
 
 Order of preference: fresh remote policy, then the last good cached policy, then
 the built-in default. A remote policy older than the cached one (an old copy
@@ -26,6 +18,7 @@ import secrets
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from nacl.exceptions import BadSignatureError
 from nacl.signing import VerifyKey
@@ -66,6 +59,10 @@ def validate(policy) -> dict:
     schedule = policy.get("schedule")
     _require(isinstance(schedule, dict), "schedule must be an object")
     _require(isinstance(schedule.get("timezone"), str), "schedule.timezone must be a string")
+    try:
+        ZoneInfo(schedule["timezone"])
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise PolicyError("schedule.timezone must be a known IANA time zone") from exc
     _require(_is_str_list(schedule.get("skip_dates", [])), "schedule.skip_dates must be a list of dates")
     windows = schedule.get("windows")
     _require(isinstance(windows, list), "schedule.windows must be a list")
@@ -196,9 +193,9 @@ class PolicyStore:
         cached = self._read_cache()
         try:
             body, date_header = self._fetch()
-            self._clock.sync(date_header)
             document = json.loads(body)
             remote = parse_policy(document, self._public_key)
+            self._clock.sync(date_header)
         except Exception as exc:  # network errors, bad JSON, invalid policy, bad signature: all fall back
             log.warning("could not fetch policy: %s", exc)
         else:

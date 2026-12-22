@@ -9,13 +9,18 @@ import os
 import sys
 from pathlib import Path
 
-# The policy file: site/policy.json in this repository, published by Cloudflare Pages.
-DEFAULT_POLICY_URL = "https://stayqrious-classroom.pages.dev/policy.json"
-POLICY_URL = os.environ.get("SQ_CLASSROOM_POLICY_URL", DEFAULT_POLICY_URL)
+# Only the Cloudflare production build has the policy signing secret. Release
+# clients pin its public key. A development environment cannot clear that pin.
+try:
+    from .build_policy_key import POLICY_PUBLIC_KEY_HEX
+except ImportError:
+    POLICY_PUBLIC_KEY_HEX = ""
 
-# Optional: Ed25519 public key (hex) from tools/sign_policy.py. When set, only signed
-# policies are accepted; when empty (the default), the plain JSON file is accepted.
-PUBLIC_KEY_HEX = os.environ.get("SQ_CLASSROOM_PUBLIC_KEY", "")
+PLAIN_POLICY_URL = "https://stayqrious-classroom.pages.dev/policy.json"
+SIGNED_POLICY_URL = "https://stayqrious-classroom.pages.dev/policy.signed.json"
+DEFAULT_POLICY_URL = SIGNED_POLICY_URL if POLICY_PUBLIC_KEY_HEX else PLAIN_POLICY_URL
+POLICY_URL = os.environ.get("SQ_CLASSROOM_POLICY_URL", DEFAULT_POLICY_URL)
+PUBLIC_KEY_HEX = POLICY_PUBLIC_KEY_HEX or os.environ.get("SQ_CLASSROOM_PUBLIC_KEY", "")
 
 
 # Automatic updates of the agent itself (sq_classroom/updater.py). CI publishes each new version,
