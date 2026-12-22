@@ -157,6 +157,7 @@ DEFAULT_POLICY = {
         # the time until the policy server answers: "restrict" applies class rules meanwhile,
         # "allow" doesn't.
         "when_time_unknown": "restrict",
+        "offline_limit_minutes": 30,
     },
     "chrome": _chrome,
     "processes": {

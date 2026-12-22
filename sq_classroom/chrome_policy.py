@@ -9,8 +9,8 @@ including a signed-in edu profile.
     Linux    /etc/opt/chrome/policies/managed/sq_classroom.json (and the Chromium equivalent)
 
 The agent re-applies the policy on every tick during class, so a value changed on
-the device is put back within seconds. It records which names it wrote and removes
-only those when class ends, leaving any other policy on the machine alone.
+the device is put back within seconds. It snapshots the original values before
+writing so existing local settings can be restored when class ends.
 Check the result on a device at chrome://policy.
 """
 
@@ -106,51 +106,128 @@ class KeyValueStore(Protocol):
 
 
 class OwnedKeysBackend:
-    """Applies policies to a shared store and remembers which names it owns in ``state_path``."""
+    """Write a recovery journal before changing the shared registry or plist."""
 
-    def __init__(self, store: KeyValueStore, state_path: Path):
+    def __init__(self, store: KeyValueStore, state_path: Path, journal: Path | None = None):
         self.store = store
-        self.state_path = Path(state_path)
+        self._is_registry = isinstance(store, WindowsRegistryStore)
+        self.state_path = Path(state_path)  # names only, also understood by previous builds
+        self.journal = journal or self.state_path.with_suffix(".restore.json")
 
-    def _owned(self) -> set[str]:
+    @staticmethod
+    def _save(path: Path, data) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, sort_keys=True))
+        os.replace(tmp, path)
+
+    def _records(self) -> dict | None:
         try:
-            return set(json.loads(self.state_path.read_text()))
+            # A damaged journal must not be overwritten with already restricted values.
+            records = json.loads(self.journal.read_text())
+            if not isinstance(records, dict) or not all(
+                name.isalnum() and isinstance(row, dict) and "original" in row and "written" in row
+                for name, row in records.items()
+            ):
+                raise ValueError("Invalid Chrome restoration journal")
+            return records
         except FileNotFoundError:
-            return set()
-        except (OSError, ValueError):
-            log.warning("unreadable state file %s; starting fresh", self.state_path)
-            return set()
+            pass
+        try:
+            names = json.loads(self.state_path.read_text())
+        except FileNotFoundError:
+            return None
+        # Older versions saved only names. Their original values cannot be recovered.
+        if not isinstance(names, list) or not all(isinstance(n, str) and n.isalnum() for n in names):
+            raise ValueError("Invalid legacy Chrome policy state")
+        return {n: {"original": None, "written": self.store.get(n)} for n in names}
 
-    def _save_owned(self, names) -> None:
-        self.state_path.parent.mkdir(parents=True, exist_ok=True)
-        self.state_path.write_text(json.dumps(sorted(names)))
+    def _set(self, records: dict, name: str, current, value) -> None:
+        if not self._is_registry:
+            self.store.set(name, value)
+            return
+        # Only the key being replaced can be partially written. Checkpoint it before
+        # deletion, including when putting back the original after an interruption.
+        row = records[name]
+        row.update(written=current, pending=value)
+        self._save(self.journal, records)
+        self.store.set(name, value)
+        row["written"] = row.pop("pending")
 
-    def apply(self, policies: dict) -> bool:
-        owned = self._owned()
-        # Record the union first, so a crash part-way through still leaves everything cleanable.
-        self._save_owned(owned | set(policies))
+    def _matches_write(self, row: dict, current) -> bool:
+        if current == row["written"]:
+            return True
+        if "pending" not in row:
+            return False
+        target = row["pending"]
+        if current == target:
+            return True
+        # Windows deletes the key, then creates an empty list and fills it in order.
+        # The Mac plist is replaced atomically, so a prefix there is an external edit.
+        return self._is_registry and (
+            current is None
+            or (isinstance(current, list) and isinstance(target, list) and current == target[:len(current)])
+        )
+
+    def _restore(self, records: dict, names) -> bool:
         changed = False
-        for name in owned - set(policies):
-            self.store.delete(name)
+        for name in names:
+            row = records[name]
+            current = self.store.get(name)
+            original = row["original"]
+            if current == original or not self._matches_write(row, current):
+                continue  # already restored, or changed by another administrator
+            if original is None:
+                self.store.delete(name)
+            else:
+                self._set(records, name, current, original)
             changed = True
-        for name, value in policies.items():
-            wanted = self.store.normalize(value)
-            if self.store.get(name) != wanted:
-                self.store.set(name, wanted)
-                changed = True
-        if changed:
-            self.store.flush()
-        self._save_owned(policies)
         return changed
 
-    def clear(self, policies: dict | None = None) -> bool:
-        owned = self._owned() | self._left_behind(policies or {})
-        for name in owned:
-            self.store.delete(name)
-        if owned:
+    def apply(self, policies: dict) -> bool:
+        records = self._records() or {}
+        wanted = {name: self.store.normalize(value) for name, value in policies.items()}
+        dropped = records.keys() - wanted.keys()
+        writes = {}
+        for name, value in wanted.items():
+            current = self.store.get(name)
+            row = records.setdefault(name, {"original": current, "written": current})
+            if current != value:
+                writes[name] = (current, value)
+                if not self._is_registry:  # buffered until the single plist flush
+                    # The previous plist replacement may have succeeded without
+                    # its journal commit. Keep that value until this flush commits.
+                    if "pending" in row and current == row["pending"]:
+                        row["written"] = current
+                    row["pending"] = value
+        final = {n: {"original": records[n]["original"], "written": v} for n, v in wanted.items()}
+        if not writes and not dropped and records == final and self.journal.exists():
+            return False
+        self._save(self.journal, records)
+        changed = self._restore(records, dropped)
+        for name, (current, value) in writes.items():
+            self._set(records, name, current, value)
+        if changed or writes:
             self.store.flush()
-        self._save_owned(())
-        return bool(owned)
+        self._save(self.journal, final)
+        self._save(self.state_path, sorted(final))
+        return changed or bool(writes)
+
+    def clear(self, policies: dict | None = None) -> bool:
+        records = self._records()
+        if records is None:
+            # Legacy recovery only. A completed restoration leaves an empty journal so
+            # later idle ticks cannot mistake the parent's matching allowlist for ours.
+            names = self._left_behind(policies or {})
+            records = {n: {"original": None, "written": self.store.get(n)} for n in names}
+        if not records:
+            return False
+        changed = self._restore(records, records)
+        if changed:
+            self.store.flush()
+        self._save(self.journal, {})
+        self._save(self.state_path, [])
+        return changed
 
     def _left_behind(self, policies: dict) -> set[str]:
         """Settings from ``policies`` that are in the store although the state file lost them.
@@ -196,15 +273,13 @@ class WindowsRegistryStore:
     def get(self, name: str):
         try:
             with self._key(name) as sub:
-                items, index = [], 0
-                while True:
-                    try:
-                        value_name, value, _ = self.w.EnumValue(sub, index)
-                    except OSError:
-                        break
+                # Do not mistake a failed read halfway through for a partial write.
+                items = []
+                _, count, _ = self.w.QueryInfoKey(sub)
+                for index in range(count):
+                    value_name, value, _ = self.w.EnumValue(sub, index)
                     if value_name.isdigit():
                         items.append((int(value_name), value))
-                    index += 1
                 return [value for _, value in sorted(items)]
         except FileNotFoundError:
             pass
@@ -258,7 +333,7 @@ class MacManagedPrefsStore:
             try:
                 with self.path.open("rb") as handle:
                     self._data = plistlib.load(handle)
-            except (FileNotFoundError, plistlib.InvalidFileException):
+            except FileNotFoundError:
                 self._data = {}
         return self._data
 
@@ -278,6 +353,8 @@ class MacManagedPrefsStore:
 
     def flush(self) -> None:
         data = self._load()
+        # On failure the next tick must re-read the actual plist, not this buffer.
+        self._dirty = False
         self.path.parent.mkdir(parents=True, exist_ok=True)
         if data:
             tmp = self.path.with_suffix(".tmp")
@@ -287,7 +364,6 @@ class MacManagedPrefsStore:
             os.replace(tmp, self.path)
         else:
             self.path.unlink(missing_ok=True)
-        self._dirty = False
         # cfprefsd caches preferences; restarting it makes Chrome see the new file.
         subprocess.run(["/usr/bin/killall", "cfprefsd"], check=False, capture_output=True)
 
@@ -295,7 +371,10 @@ class MacManagedPrefsStore:
 def backend_for_platform(data_dir: Path) -> ChromePolicyBackend:
     state = Path(data_dir) / "chrome_policy_owned.json"
     if sys.platform == "win32":
-        return OwnedKeysBackend(WindowsRegistryStore(), state)
+        # ProgramData may be pre-created by a user before installation. Never
+        # restore registry values from there. Keep them alongside the admin-owned app.
+        from .installer import install_dir
+        return OwnedKeysBackend(WindowsRegistryStore(), state, install_dir() / "chrome.restore.json")
     if sys.platform == "darwin":
         return OwnedKeysBackend(MacManagedPrefsStore(), state)
     return LinuxJsonBackend()

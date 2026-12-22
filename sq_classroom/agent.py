@@ -4,7 +4,8 @@ import logging
 import time
 from collections.abc import Callable
 
-from . import config, processes, schedule
+from . import config, schedule
+from .class_start import ClassStart
 from .chrome_policy import ChromePolicyBackend
 from .policy import PolicyStore
 from .trusted_time import Clock
@@ -18,14 +19,15 @@ class Agent:
         store: PolicyStore,
         chrome: ChromePolicyBackend,
         clock: Clock,
-        enforce_processes: Callable[[dict], list[str]] = processes.enforce,
+        enforce_processes: Callable[[dict], list[str]] | None = None,
         monotonic: Callable[[], float] = time.monotonic,
         updater=None,
     ):
         self.store = store
         self.chrome = chrome
         self.clock = clock
-        self.enforce_processes = enforce_processes
+        self.class_start = ClassStart(monotonic)
+        self.enforce_processes = enforce_processes or self.class_start
         self.monotonic = monotonic
         self.updater = updater
         self.policy: dict | None = None
@@ -49,16 +51,19 @@ class Agent:
         """Run one cycle and return how long to sleep before the next."""
         self.refresh_if_due()
         now = self.clock.now()
+        active = schedule.active_now(self.policy["schedule"], now, self.clock.uptime())
         if (now is None) != self._time_unknown:
             self._time_unknown = now is None
             if now is None:
-                rules = "apply" if schedule.active_now(self.policy["schedule"], None) else "don't apply"
+                rules = "apply" if active else "don't apply"
                 log.info("time unknown until the policy server can be reached; class rules %s", rules)
             else:
                 log.info("time from the policy server: %s", now.isoformat(timespec="seconds"))
-        active = schedule.active_now(self.policy["schedule"], now)
         if active != self._was_active:
-            log.info("class hours %s", "started" if active else "not active")
+            if now is None and not active:
+                log.info("Offline restrictions lifted. Connect to the internet to restore the timetable.")
+            else:
+                log.info("class hours %s", "started" if active else "not active")
             self._was_active = active
 
         if self.updater is not None:
@@ -72,12 +77,15 @@ class Agent:
                 log.info("closed: %s", ", ".join(closed))
             return config.ACTIVE_TICK_SECONDS
 
+        self.class_start.reset()
         if self.chrome.clear(self.policy["chrome"]):
             log.info("Chrome policy removed")
         self._check_for_update()  # only outside class hours, so class is never interrupted
         if now is None:
             return config.IDLE_TICK_MAX_SECONDS
         until = schedule.seconds_until_change(self.policy["schedule"], now)
+        if self.enforce_processes is self.class_start:
+            self.class_start.approaching(until)
         return max(1.0, min(config.IDLE_TICK_MAX_SECONDS, until if until is not None else config.IDLE_TICK_MAX_SECONDS))
 
     def _check_for_update(self) -> None:

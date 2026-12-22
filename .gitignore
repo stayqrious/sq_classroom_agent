@@ -17,3 +17,5 @@ sq_classroom/build_sentry.py
 # Written by CI from the UPDATE_SIGNING_KEY secret
 sq_classroom/build_keys.py
 *.egg-info/
+sq_classroom/build_policy_key.py
+site/policy.signed.json

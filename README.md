@@ -72,8 +72,9 @@ policy every 2 seconds during class, so an edit made on the device is undone alm
 | macOS | `/Library/Managed Preferences/com.google.Chrome.plist` |
 | Linux | `/etc/opt/chrome/policies/managed/sq_classroom.json` (and `/etc/chromium/...`) |
 
-On Windows and macOS other policies share the store, so the agent records the names it
-wrote and removes only those. On Linux it owns its own file. To confirm what applies on a
+On Windows and macOS, the agent saves existing values before class and restores them at
+cleanup when the current values still match its writes. Settings overwritten by older builds
+cannot be reconstructed. Linux uses a separate file. To confirm what applies on a
 device, open `chrome://policy`.
 
 ## Policy format
@@ -107,6 +108,17 @@ mode and adding new profiles are turned off; existing profiles are untouched.
 
 ## Time: the laptop's clock is never used
 
+After an offline reboot, connect to the internet so the agent can recover the timetable.
+If the server stays unreachable, policy v10 and the new built-in default limit restrictions
+to the first 30 minutes of uptime. This also releases restrictions during a real class if
+time remains unknown. Reconnecting resumes the normal timetable. Simply losing the
+internet after a successful time sync does not start this timeout.
+
+Set `schedule.offline_limit_minutes` to 1–1440 minutes or omit it for an unlimited wait.
+Older clients ignore this field. A previously cached policy without this field retains
+the old behavior until it refreshes. The status command shows recovery instructions
+and the remaining wait in `seconds_until_change`.
+
 Class hours are worked out from the policy server's time, not the laptop's clock, so changing
 the clock (even with the internet off) changes nothing:
 
@@ -119,6 +131,15 @@ the clock (even with the internet off) changes nothing:
   applies class rules, `"allow"` doesn't. The agent tries the server every 30 seconds meanwhile.
 
 `sq-classroom status` shows `time` and `time_source`.
+
+## Saving work when class starts
+
+Windows and Mac try to display a save reminder within two minutes of class and again
+at the start. Chrome rules start immediately. After a
+20-second grace period the agent requests a normal quit for disallowed apps. Apps still
+disallowed at least 15 seconds after the request can be forcibly closed. Apps opened later
+get the quit period too. Notifications and normal quit depend on the desktop session and
+OS permissions. Save work before class, since unsaved changes can still be lost.
 
 ## Apps on Windows: only the allowlist runs
 
@@ -169,7 +190,7 @@ In the Cloudflare dashboard: **Workers & Pages → Create → Pages → Connect 
 | Project name | `stayqrious-classroom` (this gives `stayqrious-classroom.pages.dev`) |
 | Production branch | `main` |
 | Framework preset | None |
-| Build command | *(leave empty)* |
+| Build command | See production signing below |
 | Build output directory | `site` |
 
 If the project name has to be different, change `POLICY_URL` in
@@ -182,17 +203,33 @@ and the agent asks for a fresh copy (`Cache-Control: no-cache`) with a changing 
 parameter, so even a proxy on a home or school network can't hand it an old copy. Cloudflare
 clears its own edge copy on every deploy.
 
-### Why plain JSON is enough, and the optional signature
+### Required signing for production policies
 
-The file is downloaded over HTTPS with certificate checks, and the agent's cached copy is
-in a folder only administrators can change. Faking either needs admin rights on the laptop,
-and with those the agent could be uninstalled anyway. So by default the agent accepts the
-plain file.
+Keep the plain feed during migration. New releases use `policy.signed.json`. Production
+signing and updater signing use separate keys.
 
-For extra assurance, build the agent with a public key from
-`python tools/sign_policy.py keygen` (`config.PUBLIC_KEY_HEX`). It then accepts only signed
-policies: sign with `python tools/sign_policy.py sign policy.json --key <key> > site/policy.json`.
-Keep the private key out of the repository.
+1. Generate a dedicated key offline with `python tools/sign_policy.py keygen --out policy.key`.
+   Keep a secure backup. Put only the printed public hex in the GitHub Actions repository
+   variable `POLICY_PUBLIC_KEY`. Do not commit the private file.
+2. In Cloudflare Pages set the production-only encrypted secret `POLICY_SIGNING_KEY` to
+   the file contents. Never expose the key to preview branches. Use the build command
+   below and keep `site` as the output directory. Protect changes to main and build scripts.
+
+   ```sh
+   if [ "$CF_PAGES_BRANCH" = main ]; then
+     python -m pip install PyNaCl && python tools/policy_feed.py publish
+   fi
+   ```
+
+3. Deploy Pages before releasing. CI checks that the live signed policy matches this
+   revision before embedding the public key. If Pages is still deploying, rerun CI when
+   it finishes. Missing keys, invalid signatures or mismatches stop the release build.
+4. Confirm a release build reports a remote policy in `status`. Keep serving both feeds
+   while older agents are in use. A new signing key requires a coordinated client update.
+
+The native installation tests pass explicit local files with `--policy-url file:///`.
+Those administrator-supplied fixtures use a separate cache. Never install a production
+service with a test URL. The normal service requires signatures for the remote feed and cache.
 
 ## Releasing and automatic updates
 

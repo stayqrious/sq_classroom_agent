@@ -47,7 +47,20 @@ def _setup_logging(verbose: bool, log_file: Path | None) -> None:
     )
 
 
-def _store(clock: Clock) -> PolicyStore:
+def _store(clock: Clock, explicit_url: str | None = None) -> PolicyStore:
+    # Native install/rollback tests use explicit local fixtures. Never share their
+    # cache with the production service or relax verification for an HTTP source.
+    if explicit_url and explicit_url.startswith("file:///"):
+        from urllib.parse import urlsplit
+        from urllib.request import url2pathname
+
+        url = urlsplit(explicit_url)
+        path = Path(url2pathname(url.path))
+        if url.netloc or not path.is_absolute() or str(path).startswith(("//", "\\\\")):
+            raise ValueError("Expected a local policy fixture")
+        return PolicyStore(lambda: (path.read_bytes(), None), "",
+                           config.data_dir() / "local-test-policy.json", clock)
+
     return PolicyStore(
         fetcher=http_fetcher(config.POLICY_URL, config.HTTP_TIMEOUT_SECONDS),
         public_key_hex=config.PUBLIC_KEY_HEX,
@@ -159,7 +172,7 @@ def main(argv=None) -> int:
     clock = Clock(config.data_dir() / "trusted_time.json")
     chrome = backend_for_platform(config.data_dir())
 
-    store = _store(clock)
+    store = _store(clock, args.policy_url)
     if args.command == "cleanup":
         chrome.clear(store.load()[0]["chrome"])
         print("Chrome policy removed")
@@ -168,14 +181,17 @@ def main(argv=None) -> int:
     if args.command == "status":
         policy, source = store.load()
         now = clock.now()
-        until = schedule.seconds_until_change(policy["schedule"], now) if now else None
+        uptime = clock.uptime()
+        until = (schedule.seconds_until_change(policy["schedule"], now) if now else
+                 schedule.offline_remaining(policy["schedule"], uptime) or None)
         print(json.dumps({
             "source": source,
             "version": policy["version"],
             "time": now.isoformat(timespec="seconds") if now else None,
             "time_source": "policy server" if now else "unknown (no server time since the last boot)",
             "class_hours": schedule.describe(policy["schedule"], now),
-            "class_hours_active": schedule.active_now(policy["schedule"], now),
+            "class_hours_active": schedule.active_now(policy["schedule"], now, uptime),
+            "recovery": None if now else "Connect to the internet to restore the classroom timetable.",
             "seconds_until_change": until,
             "schedule": policy["schedule"],
             "would_close_in_class": processes.would_close(policy["processes"]),

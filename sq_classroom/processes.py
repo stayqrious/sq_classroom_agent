@@ -32,6 +32,8 @@ from pathlib import PureWindowsPath
 
 import psutil
 
+from . import mac_desktop
+
 log = logging.getLogger(__name__)
 
 # Never closed in allowlist mode: the desktop, sign-in, input, accessibility and printing
@@ -69,7 +71,10 @@ def for_platform(processes: dict) -> dict:
     """This OS's rules: the shared rules, or the section for this OS (none: close nothing)."""
     if "mode" in processes:
         return processes
-    return processes.get(platform_key(), {"mode": "blocklist"})
+    rules = processes.get(platform_key(), {"mode": "blocklist"})
+    if sys.platform == "darwin" and rules.get("mode") == "desktop_allowlist":
+        return {**rules, "desktop": mac_desktop.snapshot()}
+    return rules
 
 
 CHROME_NAMES = {"chrome.exe", "chrome_proxy.exe", "chrome_pwa_launcher.exe", "notification_helper.exe"}
@@ -184,6 +189,12 @@ def _is_this_agent(exe: str) -> bool:
     return mine is not None and _sha256(exe) == mine
 
 
+def _matches(proc, rules: dict) -> bool:
+    if rules.get("mode") == "desktop_allowlist":
+        return mac_desktop.disallowed(proc, rules, ESSENTIALS)
+    return should_close(proc.info["name"], rules, proc.info.get("exe"))
+
+
 def is_human_process(proc: psutil.Process) -> bool:
     if sys.platform == "win32":
         user = (proc.info.get("username") or "").lower()
@@ -195,24 +206,20 @@ def is_human_process(proc: psutil.Process) -> bool:
         return False
 
 
-def enforce(processes: dict, kill: bool = True) -> list[str]:
-    """Close disallowed user processes. Returns the names closed, for logging."""
+def disallowed(processes: dict):
+    """Yield current candidates without changing any process."""
     rules = for_platform(processes)
-    closed = []
     me = os.getpid()
     for proc in psutil.process_iter(["pid", "name", "username", "exe"]):
         try:
             if proc.info["pid"] == me or not proc.info["name"]:
                 continue
-            if is_human_process(proc) and should_close(proc.info["name"], rules, proc.info.get("exe")):
-                if kill:
-                    proc.kill()
-                closed.append(proc.info["name"])
+            if is_human_process(proc) and _matches(proc, rules):
+                yield proc
         except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
             continue
-    return closed
 
 
 def would_close(processes: dict) -> list[str]:
     """The user processes that would be closed right now, without closing them."""
-    return sorted(set(enforce(processes, kill=False)), key=str.lower)
+    return sorted({p.info["name"] for p in disallowed(processes)}, key=str.lower)
