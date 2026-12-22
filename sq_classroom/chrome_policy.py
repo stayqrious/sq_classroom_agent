@@ -195,6 +195,10 @@ class OwnedKeysBackend:
             if current != value:
                 writes[name] = (current, value)
                 if not self._is_registry:  # buffered until the single plist flush
+                    # The previous plist replacement may have succeeded without
+                    # its journal commit. Keep that value until this flush commits.
+                    if "pending" in row and current == row["pending"]:
+                        row["written"] = current
                     row["pending"] = value
         final = {n: {"original": records[n]["original"], "written": v} for n, v in wanted.items()}
         if not writes and not dropped and records == final and self.journal.exists():
@@ -349,6 +353,8 @@ class MacManagedPrefsStore:
 
     def flush(self) -> None:
         data = self._load()
+        # On failure the next tick must re-read the actual plist, not this buffer.
+        self._dirty = False
         self.path.parent.mkdir(parents=True, exist_ok=True)
         if data:
             tmp = self.path.with_suffix(".tmp")
@@ -358,7 +364,6 @@ class MacManagedPrefsStore:
             os.replace(tmp, self.path)
         else:
             self.path.unlink(missing_ok=True)
-        self._dirty = False
         # cfprefsd caches preferences; restarting it makes Chrome see the new file.
         subprocess.run(["/usr/bin/killall", "cfprefsd"], check=False, capture_output=True)
 

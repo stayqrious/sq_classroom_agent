@@ -129,6 +129,54 @@ def test_existing_settings_survive_restart_refresh_and_multiple_cleanups(tmp_pat
     assert plistlib.loads(path.read_bytes()) == original
 
 
+@pytest.mark.parametrize("external_edit", [False, True])
+def test_mac_two_interrupted_replacements_preserve_recovery(tmp_path, monkeypatch, external_edit):
+    path = tmp_path / "managed.plist"
+    state = tmp_path / "owned.json"
+    original = {"URLBlocklist": ["parent.example"], "PrintingEnabled": False}
+    path.write_bytes(plistlib.dumps(original))
+    first = {"URLBlocklist": ["first.example"]}
+    second = {"URLBlocklist": ["second.example"]}
+
+    def backend():
+        return OwnedKeysBackend(MacManagedPrefsStore(path), state)
+
+    # Stop after the atomic replacement, before the journal records success.
+    with monkeypatch.context() as m:
+        m.setattr(chrome_policy.subprocess, "run", lambda *a, **kw: (_ for _ in ()).throw(OSError("after")))
+        with pytest.raises(OSError, match="after"):
+            backend().apply(first)
+    assert plistlib.loads(path.read_bytes()) == {**original, **first}
+    if external_edit:
+        path.write_bytes(plistlib.dumps({**original, "URLBlocklist": ["admin.example"]}))
+
+    # Save the new intent, then stop before the second plist replacement.
+    with monkeypatch.context() as m:
+        m.setattr(MacManagedPrefsStore, "flush", lambda self: (_ for _ in ()).throw(OSError("before")))
+        with pytest.raises(OSError, match="before"):
+            backend().apply(second)
+
+    monkeypatch.setattr(chrome_policy.subprocess, "run", lambda *a, **kw: None)
+    backend().clear()
+    expected = {**original, "URLBlocklist": ["admin.example"]} if external_edit else original
+    assert plistlib.loads(path.read_bytes()) == expected
+    assert not backend().clear()
+
+
+def test_mac_failed_flush_retries_in_the_same_process(tmp_path, monkeypatch):
+    path = tmp_path / "managed.plist"
+    backend = OwnedKeysBackend(MacManagedPrefsStore(path), tmp_path / "owned.json")
+    monkeypatch.setattr(chrome_policy.subprocess, "run", lambda *a, **kw: None)
+    with monkeypatch.context() as m:
+        m.setattr(chrome_policy.plistlib, "dump", lambda *a: (_ for _ in ()).throw(OSError("disk full")))
+        with pytest.raises(OSError, match="disk full"):
+            backend.apply(POLICIES)
+    assert backend.apply(POLICIES)
+    assert plistlib.loads(path.read_bytes()) == POLICIES
+    assert backend.clear()
+    assert not path.exists()
+
+
 def test_leave_external_edits_at_class_end(tmp_path):
     store = FakeStore({"URLBlocklist": ["original"]})
     backend = OwnedKeysBackend(store, tmp_path / "owned.json")
