@@ -63,8 +63,9 @@ policy every 2 seconds during class, so an edit made on the device is undone alm
 | macOS | `/Library/Managed Preferences/com.google.Chrome.plist` |
 | Linux | `/etc/opt/chrome/policies/managed/sq_classroom.json` (and `/etc/chromium/...`) |
 
-On Windows and macOS other policies share the store, so the agent records the names it
-wrote and removes only those. On Linux it owns its own file. To confirm what applies on a
+On Windows and macOS, the agent saves existing values before class and restores them at
+cleanup when the current values still match its writes. Settings overwritten by older builds
+cannot be reconstructed. Linux uses a separate file. To confirm what applies on a
 device, open `chrome://policy`.
 
 ## Policy format
